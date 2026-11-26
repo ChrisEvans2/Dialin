@@ -29,14 +29,26 @@ export function useNativeMonitoring(session: Session | null, onPause: () => void
     try { return localStorage.getItem('focus-on.camera') !== 'off'; } catch { return true; }
   });
   const [status, setStatus] = useState<MonitorStatus>({ code: 'idle', message: '摄像头仅在专注时开启' });
+  const [aiEnabled, setAIEnabled] = useState(() => {
+    try { return localStorage.getItem('focus-on.ai') === 'on'; } catch { return false; }
+  });
+  const [aiStatus, setAIStatus] = useState('AI 识别未启用');
   useEffect(() => {
     const receive = (event: Event) => {
       const detail = (event as CustomEvent<MonitorStatus>).detail;
       if (typeof detail?.code === 'string' && typeof detail?.message === 'string') setStatus(detail);
     };
     window.addEventListener('focus-native-status', receive);
+    const receiveAI = (event: Event) => {
+      const detail = (event as CustomEvent<{ message: string }>).detail;
+      if (typeof detail?.message === 'string') setAIStatus(detail.message);
+    };
+    window.addEventListener('focus-native-ai', receiveAI);
     nativeCommand('ready');
-    return () => window.removeEventListener('focus-native-status', receive);
+    return () => {
+      window.removeEventListener('focus-native-status', receive);
+      window.removeEventListener('focus-native-ai', receiveAI);
+    };
   }, []);
   useEffect(() => {
     window.addEventListener('focus-native-pause', onPause);
@@ -44,7 +56,7 @@ export function useNativeMonitoring(session: Session | null, onPause: () => void
   }, [onPause]);
   useEffect(() => {
     if (!isNative()) return;
-    nativeCommand('sync', { taskTitle, schedule: {
+    nativeCommand('sync', { taskTitle, semanticEnabled: enabled && aiEnabled, schedule: {
       sessionId: session?.id ?? null,
       running: session?.startedAt != null && !session.done,
       startedAt: session?.startedAt == null ? null : session.startedAt / 1000,
@@ -52,10 +64,14 @@ export function useNativeMonitoring(session: Session | null, onPause: () => void
       phases: makePlan(session?.minutes ?? minutes),
       monitoring: enabled,
     } });
-  }, [session, enabled, taskTitle, minutes]);
+  }, [session, enabled, aiEnabled, taskTitle, minutes]);
   const changeEnabled = (value: boolean) => {
     setEnabled(value);
     try { localStorage.setItem('focus-on.camera', value ? 'on' : 'off'); } catch { /* still works this session */ }
   };
-  return { native: isNative(), enabled, setEnabled: changeEnabled, status };
+  const changeAIEnabled = (value: boolean) => {
+    setAIEnabled(value);
+    try { localStorage.setItem('focus-on.ai', value ? 'on' : 'off'); } catch { /* still works this session */ }
+  };
+  return { native: isNative(), enabled, setEnabled: changeEnabled, status, aiEnabled, setAIEnabled: changeAIEnabled, aiStatus };
 }

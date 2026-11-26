@@ -7,9 +7,9 @@
 <key>CFBundleExecutable</key><string>FocusOn</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>FocusOn.icns</string>
-<key>CFBundleShortVersionString</key><string>0.1.4</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>6</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSCameraUsageDescription</key><string>Focus On 在专注或你主动开启的眼动测试期间使用摄像头，在本机分析头部和眼部位置。画面不会保存或上传，停止专注或测试后关闭摄像头。</string>
+<key>NSCameraUsageDescription</key><string>Focus On 在专注或眼动测试期间使用摄像头。本地模式分析头部与视线；你启用 AI 识别后会将抽样图片发送至配置的接口。本机不录像、不保存图片，暂停、休息或结束后关闭摄像头。</string>
 </dict></plist>

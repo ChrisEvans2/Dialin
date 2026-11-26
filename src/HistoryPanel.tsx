@@ -28,6 +28,10 @@ export function HistoryPanel({ tasks, onClose, onDelete }: { tasks: HistoryTask[
   }
   const dateFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
   const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const spanDayFormat = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' });
+  // A span recorded on an earlier day carries its date, so it never looks later than completion.
+  const spanLabel = (at: number, completedAt: number) =>
+    dayKey(at) === dayKey(completedAt) ? timeFormat.format(at) : `${spanDayFormat.format(at)} ${timeFormat.format(at)}`;
 
   return <section id="task-history" className="history-sheet" aria-labelledby="history-heading">
     <div className="history-heading">
@@ -49,7 +53,7 @@ export function HistoryPanel({ tasks, onClose, onDelete }: { tasks: HistoryTask[
               </div>
               {task.spans.length > 0 && <ul className="history-spans" aria-label="专注记录">
                 {task.spans.map((span, index) => <li key={`${span.session}-${index}`}>
-                  <time dateTime={new Date(span.at).toISOString()}>{timeFormat.format(span.at)}</time> 专注 {focusDuration(span.seconds)}
+                  <time dateTime={new Date(span.at).toISOString()}>{spanLabel(span.at, task.completedAt)}</time> 专注 {focusDuration(span.seconds)}
                 </li>)}
               </ul>}
             </div>

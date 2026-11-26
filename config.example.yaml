@@ -1,0 +1,7 @@
+# Copy to config.yaml in this checkout, or ~/Library/Application Support/Focus On/config.yaml.
+# config.yaml is ignored by Git and is never included in the application bundle.
+API_KEY: "your-api-key"
+API_BASE_URL: "https://api.deepseek.com"
+MODEL: "deepseek-flash" # Must support real image input.
+REQUEST_INTERVAL: 3 # Seconds between starts, 2–30. Only one request at a time.
+TIMEOUT: 12 # Seconds per request, 2–30.

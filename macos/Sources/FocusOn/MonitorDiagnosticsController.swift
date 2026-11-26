@@ -13,23 +13,36 @@ final class MonitorDiagnosticsController {
 
     func show() {
         if window == nil {
-            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 560),
-                                 styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 710),
+                                 styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             panel.title = "Focus On · 监测诊断"
+            panel.minSize = NSSize(width: 550, height: 400)
             panel.isReleasedWhenClosed = false
             let root = NSView(); panel.contentView = root
-            let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 18
-            stack.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(stack)
+            let scroll = NSScrollView(); scroll.hasVerticalScroller = true; scroll.drawsBackground = false
+            scroll.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(scroll)
             NSLayoutConstraint.activate([
-                stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
-                stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
-                stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 24)
+                scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+                scroll.topAnchor.constraint(equalTo: root.topAnchor),
+                scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+            ])
+            let document = NSView(); document.translatesAutoresizingMaskIntoConstraints = false
+            scroll.documentView = document
+            let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 18
+            stack.translatesAutoresizingMaskIntoConstraints = false; document.addSubview(stack)
+            NSLayoutConstraint.activate([
+                document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+                stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 24),
+                stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -24),
+                stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 24),
+                stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24)
             ])
             let heading = NSTextField(labelWithString: "为什么还没提醒？")
             heading.font = .systemFont(ofSize: 21, weight: .semibold)
             values.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
             values.isSelectable = true
-            let note = NSTextField(wrappingLabelWithString: "头部与双眼共同判断。视线是 Apple Vision 点位的近似估计，不能区分看键盘和看手机；反光或点位不稳时退回头部判断。此窗口只读，不保存画面。")
+            let note = NSTextField(wrappingLabelWithString: "AI 会结合当前任务与连续画面，推断可能专注或分神，并区分画面事实与推断依据。它看不到电脑屏幕内容，证据不足时返回不确定。此窗口只读，不保存画面。")
             note.font = .systemFont(ofSize: 13); note.textColor = .secondaryLabelColor
             for view in [heading, values, note] {
                 stack.addArrangedSubview(view)

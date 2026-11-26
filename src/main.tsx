@@ -231,10 +231,12 @@ function App() {
               {monitor.status.code === 'denied' ? <button onClick={() => nativeCommand('settings')}>打开摄像头权限设置</button> : <button disabled={!running || view.phase.kind === 'break'} onClick={() => nativeCommand(['unavailable', 'unknown'].includes(monitor.status.code) ? 'retry' : 'calibrate')}>{['unavailable', 'unknown'].includes(monitor.status.code) ? '重试监测' : '重新适应坐姿'}</button>}
               {monitor.status.code === 'denied' && <button disabled={!running} onClick={() => nativeCommand('retry')}>已授权，重试</button>}
             </div>}
+            <label className="setting-row"><span><strong>AI 摄像头识别</strong><small>结合当前任务与连续画面，推断可能的专注或分神状态。</small></span><input type="checkbox" role="switch" aria-label="AI 摄像头识别" disabled={!monitor.enabled} checked={monitor.aiEnabled} onChange={e => monitor.setAIEnabled(e.target.checked)} /></label>
+            {monitor.aiEnabled && monitor.enabled && <><p className="ai-status">{monitor.aiStatus.split('\n')[0]}</p><div className="camera-actions"><button onClick={() => nativeCommand('retryAI')}>重新读取 AI 配置</button></div></>}
           </> : <><span>摄像头提醒需使用 macOS 应用</span><p>当前浏览器版可使用任务与计时功能。</p></>}
           {monitor.native && <div className="camera-actions"><button onClick={() => nativeCommand('monitorDiagnostics')}>监测诊断</button><button onClick={() => nativeCommand('eyeTest')}>眼动测试（实验）</button></div>}
           {monitor.native && <p>开始后自动适应，无需逐点校准。调整屏幕或坐姿后若提醒不准，可面向工作屏幕，点“重新适应坐姿”。</p>}
-          <p>头部与近似视线共同判断，眼部信号不足时只用头部。画面仅在本机处理，不录像、不保存、不上传。暂停、休息或结束后关闭摄像头，不能判断真实注意力或是否在用手机。</p>
+          <p>本地模式只分析头部与近似视线。启用 AI 后，当前任务与抽样图片会发送到配置的接口，用于推断可能的分神；本机不录像、不保存图片。暂停、休息或结束后停止采集与请求。AI 只依据可见画面推断，可能误判或无法判断。</p>
         </div>
         <p className="settings-local">任务和计时进度自动保存在此设备。</p>
       </dialog>

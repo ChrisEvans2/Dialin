@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import FocusCore
+import FocusVision
 
 final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
     let root: URL
@@ -40,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         if let index = CommandLine.arguments.firstIndex(of: "--smoke-test"), CommandLine.arguments.count > index + 1 {
             smokeDirectory = CommandLine.arguments[index + 1]
         }
+        if smokeDirectory == nil { loadSemanticConfiguration() }
         eyeDebug.prepareToStart = { [weak self] completion in
             guard let self else { return }
             self.manager.stop()
@@ -76,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             self?.emit("focus-native-status", detail: ["code": code, "message": message])
         }
         manager.onDiagnostics = { [weak self] text in self?.monitorDiagnostics.update(text) }
+        manager.onSemanticStatus = { [weak self] text in self?.emit("focus-native-ai", detail: ["message": text]) }
         manager.onDistraction = { [weak self] id, sessionId, at in
             self?.emit("focus-native-distraction", detail: ["id": id, "sessionId": sessionId, "at": at])
         }
@@ -121,6 +124,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     @objc func showEyeDebug() { eyeDebug.show() }
     @objc func showMonitorDiagnostics() {
         monitorDiagnostics.update(manager.diagnosticText); monitorDiagnostics.show()
+    }
+    private func loadSemanticConfiguration() {
+        do {
+            guard let config = try SemanticConfiguration.discover() else {
+                manager.configureSemantic(nil, message: "未找到 config.yaml，当前使用本地监测"); return
+            }
+            manager.configureSemantic(SemanticMonitor(analyzer: DeepSeekVisionClient(configuration: config), requestInterval: config.requestInterval))
+        } catch {
+            manager.configureSemantic(nil, message: (error as? SemanticConfigurationError)?.errorDescription ?? "无法加载 AI 配置")
+        }
     }
     @objc func pause() {
         menuBar.pause()
@@ -171,20 +184,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             if smokeDirectory != nil && schedule.monitoring { return }
             cameraBridgeGeneration += 1
             let token = cameraBridgeGeneration
+            let semanticEnabled = body["semanticEnabled"] as? Bool ?? false
+            let taskTitle = body["taskTitle"] as? String ?? ""
             if schedule.running && eyeDebug.isRunning {
                 eyeDebug.stop { [weak self] in
                     guard let self, !self.quitting, self.cameraBridgeGeneration == token else { return }
-                    self.manager.synchronize(schedule)
+                    self.manager.synchronize(schedule, semanticEnabled: semanticEnabled, taskTitle: taskTitle)
                 }
-            } else { manager.synchronize(schedule) }
+            } else { manager.synchronize(schedule, semanticEnabled: semanticEnabled, taskTitle: taskTitle) }
         case "minimizeToMenuBar": minimizeToMenuBar()
         case "eyeTest": eyeDebug.show()
         case "monitorDiagnostics": showMonitorDiagnostics()
         case "retry": if smokeDirectory == nil { manager.retry() }
+        case "retryAI": if smokeDirectory == nil { loadSemanticConfiguration(); manager.retry() }
         case "calibrate": if smokeDirectory == nil { manager.recalibrate() }
         case "settings":
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
-        case "ready": emit("focus-native-status", detail: ["code": "idle", "message": "摄像头仅在专注时开启"])
+        case "ready":
+            emit("focus-native-status", detail: ["code": "idle", "message": "摄像头仅在专注时开启"])
+            emit("focus-native-ai", detail: ["message": manager.semanticMessage])
         default: break
         }
     }
@@ -205,6 +223,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         if let smokeDirectory {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.runSmokeTest(directory: smokeDirectory) }
         }
+    }
+}
+
+if CommandLine.arguments.contains("--check-ai-config") {
+    do {
+        if try SemanticConfiguration.discover() != nil { print("AI 配置可用，凭证未输出；未调用网络或摄像头"); exit(0) }
+        fputs("未找到 AI 配置文件\n", stderr); exit(2)
+    } catch {
+        fputs(((error as? SemanticConfigurationError)?.errorDescription ?? "AI 配置不可用") + "\n", stderr); exit(1)
     }
 }
 

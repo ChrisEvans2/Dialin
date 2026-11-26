@@ -103,8 +103,12 @@ public protocol CameraCapturing: AnyObject {
     func stop(completion: @escaping () -> Void)
 }
 
+public protocol CameraFrameProviding: CameraCapturing {
+    func setFrameHandler(_ handler: ((CameraFrame) -> Void)?)
+}
+
 /// Session configuration, capture and analysis are serialized off the main thread.
-public final class CameraMonitor: NSObject, CameraCapturing, AVCaptureVideoDataOutputSampleBufferDelegate {
+public final class CameraMonitor: NSObject, CameraFrameProviding, AVCaptureVideoDataOutputSampleBufferDelegate {
     private let queue = DispatchQueue(label: "focus.camera.analysis", qos: .utility)
     private let session = AVCaptureSession()
     private let analyzer: VisionAnalyzer
@@ -122,6 +126,13 @@ public final class CameraMonitor: NSObject, CameraCapturing, AVCaptureVideoDataO
     private var lastAnalysis = -Double.infinity
     private var observers: [NSObjectProtocol] = []
     private var orientation: CGImagePropertyOrientation = .up
+    private var frameHandler: ((CameraFrame) -> Void)?
+    private var lastImage = -Double.infinity
+    private lazy var frameEncoder = CameraFrameEncoder()
+
+    public func setFrameHandler(_ handler: ((CameraFrame) -> Void)?) {
+        queue.async { [self] in frameHandler = handler; lastImage = -.infinity }
+    }
 
     public func start(onSample: @escaping (FaceState, Double) -> Void,
                onFailure: @escaping (String) -> Void) {
@@ -129,6 +140,7 @@ public final class CameraMonitor: NSObject, CameraCapturing, AVCaptureVideoDataO
             tearDown()
             self.onSample = onSample; self.onFailure = onFailure
             lastAnalysis = -.infinity
+            lastImage = -.infinity
             guard let device = AVCaptureDevice.default(for: .video) else {
                 onFailure("未找到摄像头，仍可继续计时"); return
             }
@@ -207,6 +219,10 @@ public final class CameraMonitor: NSObject, CameraCapturing, AVCaptureVideoDataO
             let sample = analyzer.analyze(buffer, orientation: orientation)
             onSample(sample, now)
             onDebugFrame?(buffer, analyzer.overlay, sample, now)
+            if sample.valid, let frameHandler, now - lastImage >= 0.5 {
+                lastImage = now
+                if let frame = frameEncoder.encode(buffer, at: now) { frameHandler(frame) }
+            }
         }
     }
 }

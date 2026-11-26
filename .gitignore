@@ -5,3 +5,6 @@ playwright-report/
 .DS_Store
 build/
 macos/.build/
+Config.yaml
+config.yaml
+config.yml

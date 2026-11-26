@@ -10,6 +10,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Web"
 cp "$BINARY_DIR/FocusOn" "$APP/Contents/MacOS/FocusOn.new"
 mv -f "$APP/Contents/MacOS/FocusOn.new" "$APP/Contents/MacOS/FocusOn"
 cp macos/Info.plist "$APP/Contents/Info.plist"
+cp macos/ThirdPartyNotices.txt "$APP/Contents/Resources/ThirdPartyNotices.txt"
 bash scripts/build-icon.sh
 cp build/FocusOn.icns "$APP/Contents/Resources/FocusOn.icns"
 # Replace only generated web resources so removed assets cannot linger in the bundle.

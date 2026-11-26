@@ -40,7 +40,6 @@ for (const theme of ['light', 'dark']) {
 
 test('native skip advances the persisted plan and ignores a late duplicate', async ({ page }) => {
   const start = new Date('2026-09-26T08:00:00Z');
-  await page.clock.install({ time: start });
   await page.clock.pauseAt(start);
   await page.addInitScript(() => {
     window.__FOCUS_NATIVE__ = true;

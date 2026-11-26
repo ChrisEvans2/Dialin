@@ -9,9 +9,11 @@
     "test": "playwright test",
     "preview": "vite preview --host 127.0.0.1",
     "mac:build": "bash scripts/build-macos.sh",
+    "mac:dev": "bash scripts/dev-macos.sh",
     "mac:dmg": "bash scripts/build-dmg.sh",
     "mac:open": "open \"build/Focus On.app\"",
     "test:native": "swift run --package-path macos FocusCoreChecks",
+    "test:semantic": "swift run --package-path macos FocusSemanticChecks",
     "test:mac": "bash scripts/smoke-macos.sh",
     "gaze:debug": "bash scripts/gaze-debug.sh",
     "test:gaze-debug": "bash scripts/gaze-debug.sh --smoke-test"

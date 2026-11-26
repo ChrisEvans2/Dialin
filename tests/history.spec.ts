@@ -159,6 +159,21 @@ test('history records native reminders, completion time and focused time across 
   await expect(page.locator('.history-sheet')).toHaveCount(0);
 });
 
+test('spans from earlier days show their date next to the completion day', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const completedAt = new Date(2026, 9, 9, 15, 33).getTime();
+  const earlier = new Date(2026, 9, 2, 16, 41).getTime();
+  await page.addInitScript(({ completedAt, earlier }) => localStorage.setItem('focus-on.v1', JSON.stringify({ minutes: 25,
+    tasks: [], session: null, history: [
+      { id: 'cross-day', title: '跨天完成的事', completedAt, focusSeconds: 1253, distractions: 0,
+        spans: [{ at: earlier, seconds: 1253, session: 'old-session' }, { at: completedAt - 1_200_000, seconds: 600, session: 'today-session' }] },
+    ] })), { completedAt, earlier });
+  await page.goto('/');
+  await page.getByRole('button', { name: '查看历史任务' }).click();
+  await expect(page.locator('.history-spans li').first()).toHaveText('10月2日 16:41 专注 20 分钟 53 秒');
+  await expect(page.locator('.history-spans li').last()).toHaveText('15:13 专注 10 分钟');
+});
+
 test('history groups newest dates first and uses the page without a composer', async ({ page }) => {
   const start = new Date(2026, 8, 24, 16, 30).getTime();
   const history = Array.from({ length: 12 }, (_, index) => ({

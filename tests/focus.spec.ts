@@ -42,6 +42,7 @@ test('zero minutes disables the start button and the minus adjustment', async ({
   expect(await start.evaluate(el => parseFloat(getComputedStyle(el).opacity))).toBeLessThan(1);
   await expect(page.getByRole('button', { name: '减少 5 分钟' })).toBeDisabled();
   // Keyboard shortcuts cannot start a zero-minute session either.
+  await page.waitForFunction(() => localStorage.getItem('focus-on.v1') !== null);
   await page.keyboard.press('Control+Enter');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!).session)).toBeNull();
   await slider.press('ArrowLeft');

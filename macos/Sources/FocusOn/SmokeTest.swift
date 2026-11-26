@@ -25,6 +25,11 @@ extension AppDelegate {
                     try finish()
                     return
                 }
+                if CommandLine.arguments.contains("--semantic-only") {
+                    try await checkSemanticCameraLifecycle(require: require)
+                    try finish()
+                    return
+                }
                 let count = try await webView.evaluateJavaScript("document.querySelectorAll('.start-button').length") as? Int
                 try require(count == 1, "Bundled React UI loads in WKWebView without a server")
                 _ = try await webView.evaluateJavaScript("document.querySelector('.settings-button').click()")
@@ -171,6 +176,7 @@ extension AppDelegate {
                 manager.stop()
                 try require(manager.diagnosticText == "摄像头已关闭", "Stopping removes stale angles from diagnostics")
                 try await checkCameraLifecycle(require: require)
+                try await checkSemanticCameraLifecycle(require: require)
                 try await checkPetReminder(directory: directory, require: require)
                 try await checkPhaseReminder(directory: directory, require: require)
                 try await checkHistoryUI(directory: directory, require: require)

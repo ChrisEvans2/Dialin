@@ -1,0 +1,19 @@
+{
+  "checks" : [
+    "AI opt-in defaults off: local monitoring never sends images",
+    "Opting in routes the existing camera's memory frames to one semantic request",
+    "Pausing closes frame delivery and rejects late inference and queued camera callbacks",
+    "Old task frames cannot be submitted into the next task",
+    "A camera interruption stops semantic inference before hardware retry",
+    "Fresh valid camera samples recover semantic observation after a brief interruption",
+    "Native break deadline stops semantic sampling without a web update",
+    "The next focus phase starts a fresh semantic generation",
+    "Native session completion stops semantic sampling",
+    "Sustained visible phone use triggers one real pet episode without head deviation",
+    "Confirmed computer work clears a semantic phone reminder without recounting it",
+    "Precondition: sustained head deviation has one local reminder episode",
+    "Fresh high-confidence reading evidence suppresses a pose-only reminder",
+    "When reading becomes unknown the same pose episode reappears without double-counting history"
+  ],
+  "passed" : true
+}

@@ -57,7 +57,7 @@ public final class EyelidGaze {
               (0.12...0.75).contains(left), (0.12...0.75).contains(right) else {
             invalidate(reason: .invalidGeometry); return
         }
-        guard left / reference.point.x > 0.3, right / reference.point.y > 0.3 else {
+        guard left / reference.point.x > 0.5, right / reference.point.y > 0.5 else {
             invalidate(reason: .narrowRelativeToBaseline); return
         }
         if let lastTime {
