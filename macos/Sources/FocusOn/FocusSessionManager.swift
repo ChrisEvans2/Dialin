@@ -10,6 +10,7 @@ final class FocusSessionManager {
     let engine = AttentionEngine()
     let reminder = ReminderController()
     let phaseReminder = ReminderController(isPhaseReminder: true)
+    var recording: SessionRecording?
     private var lastPhase: (sessionId: String, snapshot: MenuBarSnapshot)?
     var onStatus: ((String, String) -> Void)?
     var onDiagnostics: ((String) -> Void)?
@@ -25,6 +26,7 @@ final class FocusSessionManager {
     private var configurationMessage = "未找到 config.yaml，请配置 AI 接口"
     private var lastAssessment: SemanticObservation?
     private var lastAssessmentAt: Double?
+    private var assessmentEffectiveAt: Double?
     private var localEpisode = 0
     private var semanticEpisode = 0
     private var countedLocalEpisode = -1
@@ -37,6 +39,9 @@ final class FocusSessionManager {
     private var failed = false
     private var terminated = false
     private var awaitingPauseAcknowledgement = false
+    private var bridgeSessionID: String?
+    private var retiredSessionIDs: Set<String> = []
+    private var capturePhaseIndex: Int?
     private let authorization: () -> AVAuthorizationStatus
     private let requestAccess: (@escaping (Bool) -> Void) -> Void
     private let epochTime: () -> Double
@@ -85,13 +90,19 @@ final class FocusSessionManager {
         tick()
     }
 
-    func synchronize(_ schedule: FocusSchedule, semanticEnabled: Bool = false, taskTitle: String = "") {
-        guard !terminated else { return }
-        guard schedule.isValid else { stop(); return }
+    @discardableResult
+    func synchronize(_ schedule: FocusSchedule, semanticEnabled: Bool = false, taskTitle: String = "") -> Bool {
+        guard !terminated else { return false }
+        if let id = schedule.sessionId, retiredSessionIDs.contains(id) { return false }
+        guard schedule.isValid else { stop(); return false }
         // A native pause (close/sleep/menu) wins over in-flight running web snapshots.
         if awaitingPauseAcknowledgement {
-            guard !schedule.running else { return }
+            guard !schedule.running else { return false }
             awaitingPauseAcknowledgement = false
+        }
+        if bridgeSessionID != schedule.sessionId {
+            if let previous = bridgeSessionID { retiredSessionIDs.insert(previous) }
+            bridgeSessionID = schedule.sessionId
         }
         let localChanged = localEnabled != schedule.monitoring
         let semanticChanged = semanticRequested != semanticEnabled
@@ -108,6 +119,7 @@ final class FocusSessionManager {
             if localChanged || semanticChanged { renderAttention(at: uptime()) }
         }
         tick()
+        return true
     }
     func retry() { guard !terminated else { return }; failed = false; stopMonitoring(); tick() }
     func recalibrate() {
@@ -117,6 +129,7 @@ final class FocusSessionManager {
         renderAttention(at: uptime())
     }
     func stop() {
+        recording?.suspend(at: epochTime())
         awaitingPauseAcknowledgement = awaitingPauseAcknowledgement || schedule?.running == true
         schedule = nil; failed = false; stopMonitoring()
         lastPhase = nil; phaseReminder.hide(immediate: true)
@@ -129,6 +142,17 @@ final class FocusSessionManager {
     func tick() {
         guard !terminated else { return }
         let now = epochTime()
+        let phaseIndex = schedule?.position(at: now)?.index
+        if capturePhaseIndex != phaseIndex && captureState != .stopped { stopMonitoring() }
+        capturePhaseIndex = phaseIndex
+        if let schedule, let recording {
+            let time = uptime()
+            let pilotID = recording.update(schedule, at: now, uptime: time, vision: recordedVision(at: time),
+                                           classification: recordedClassification(at: time))
+            if let pilotID, let sessionID = schedule.sessionId {
+                onDistraction?(pilotID, sessionID, now * 1000)
+            }
+        }
         updatePhaseReminder(at: now)
         guard shouldCapture(at: now) else {
             stopMonitoring()
@@ -166,6 +190,19 @@ final class FocusSessionManager {
 
     private func shouldCapture(at time: Double) -> Bool {
         schedule?.phase(at: time) == "focus" && (localEnabled || (semanticRequested && semanticUnavailable == nil))
+    }
+
+    private func recordedVision(at time: Double) -> RecordedVision? {
+        guard let sample = lastFace, sample.valid, let lastLocalSampleAt,
+              (0...frameGapTolerance).contains(time - lastLocalSampleAt) else { return nil }
+        return RecordedVision(facePresent: sample.faceDetected, pitch: sample.pitch, yaw: sample.yaw, roll: sample.roll)
+    }
+
+    private func recordedClassification(at time: Double) -> RecordedClassification? {
+        guard let latest = semanticAttention.latest, let captured = semanticAttention.observedAt,
+              let lastAIFrameAt, (0...frameGapTolerance).contains(time - lastAIFrameAt),
+              (0...semanticAttention.maximumAge).contains(time - captured), let assessmentEffectiveAt else { return nil }
+        return RecordedClassification(value: latest.attention.rawValue, effectiveAt: assessmentEffectiveAt)
     }
 
     private func isCurrentCapture(_ token: Int) -> Bool {
@@ -273,6 +310,7 @@ final class FocusSessionManager {
                 self.lastAssessment = observation; self.lastAssessmentAt = capturedAt
                 let wasSemanticAlerting = self.semanticAttention.alertVisible
                 self.semanticAttention.update(observation, capturedAt: capturedAt, now: self.uptime())
+                if self.semanticAttention.observedAt == capturedAt { self.assessmentEffectiveAt = self.epochTime() }
                 if self.semanticAttention.alertVisible && !wasSemanticAlerting { self.semanticEpisode += 1 }
                 let behavior: String
                 switch observation.action {
@@ -331,6 +369,7 @@ final class FocusSessionManager {
         semantic?.stop(); semantic?.onUpdate = nil
         (camera as? CameraFrameProviding)?.setFrameHandler(nil)
         semanticAttention.reset(); lastAssessment = nil; lastAssessmentAt = nil; lastAIFrameAt = nil
+        assessmentEffectiveAt = nil
     }
 
     private func publishInactiveSemantic() {
@@ -346,7 +385,7 @@ final class FocusSessionManager {
         let semanticAlert = semanticAttention.alertVisible
         let semanticSuspected = semanticAttention.latest?.attention == .distracted && semanticAttention.distractionElapsed > 0
         let localVisible = engine.alertVisible && !taskAligned
-        let shouldAlert = semanticAlert || localVisible
+        let shouldAlert = recording?.coordinator.strategy != .dwell && (semanticAlert || localVisible)
         let state: AttentionState = semanticAlert ? .distracted : taskAligned ? .focused :
             semanticSuspected && !engine.alertVisible ? .suspected : localState
         if shouldAlert && !reminder.visible { reminder.show() }
@@ -357,9 +396,14 @@ final class FocusSessionManager {
             (semanticAlert && semanticEpisode != countedSemanticEpisode)
         if localVisible { countedLocalEpisode = localEpisode }
         if semanticAlert { countedSemanticEpisode = semanticEpisode }
-        if shouldAlert && !wasAlerting && newEpisode, let sessionId = schedule?.sessionId,
+        if shouldAlert && !wasAlerting, let sessionId = schedule?.sessionId,
            shouldCapture(at: epochTime()) {
-            onDistraction?(UUID().uuidString, sessionId, epochTime() * 1000)
+            let id = UUID().uuidString, now = epochTime()
+            if !reminder.panels.isEmpty {
+                let source = semanticAlert ? "semantic" : engine.reminderSource?.rawValue ?? "pose"
+                recording?.shown(id: id, source: "legacy-" + source, at: now)
+            }
+            if newEpisode { onDistraction?(id, sessionId, now * 1000) }
         }
         if !localEnabled && sample == nil && state == .unknown {
             let message = "AI 摄像头识别中"

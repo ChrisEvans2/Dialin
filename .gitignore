@@ -8,3 +8,6 @@ macos/.build/
 Config.yaml
 config.yaml
 config.yml
+AGENTS.md
+/Feature.md
+/artifacts/native-smoke/monitoring.sqlite3*

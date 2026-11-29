@@ -1,6 +1,8 @@
 import AppKit
 import WebKit
 import FocusCore
+import FocusStorage
+import FocusSignals
 import FocusVision
 
 final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
@@ -34,6 +36,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     private var quitting = false
     private var cameraBridgeGeneration = 0
     private var smokeDirectory: String?
+    private var recordingStatus = ["code": "idle", "message": "专注期间在本机记录前台应用标识"]
+    private var historyReader: RecordingHistoryReader?
+    private struct NativePause {
+        let sessionID: String
+        let atMilliseconds, elapsedSeconds: Double
+        var detail: [String: Any] { ["sessionId": sessionID, "at": atMilliseconds] }
+
+        func accepts(_ schedule: FocusSchedule) -> Bool {
+            !schedule.running && (schedule.sessionId == nil ||
+                (schedule.sessionId == sessionID && schedule.elapsed <= elapsedSeconds + 0.001))
+        }
+    }
+    private var pendingWebPause: NativePause?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         fputs("Focus On: launching\n", stderr)
@@ -41,11 +56,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         if let index = CommandLine.arguments.firstIndex(of: "--smoke-test"), CommandLine.arguments.count > index + 1 {
             smokeDirectory = CommandLine.arguments[index + 1]
         }
+        configureRecording()
         if smokeDirectory == nil { loadSemanticConfiguration() }
         eyeDebug.prepareToStart = { [weak self] completion in
             guard let self else { return }
+            self.rememberPause()
             self.manager.stop()
-            self.emit("focus-native-pause", detail: [:])
+            self.emit("focus-native-pause", detail: self.pendingWebPause?.detail ?? [:])
             self.manager.camera.stop(completion: completion)
         }
         configureMenu()
@@ -64,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let configuration = WKWebViewConfiguration()
         if smokeDirectory != nil { configuration.websiteDataStore = .nonPersistent() }
         configuration.userContentController.add(self, name: "focusOn")
-        configuration.userContentController.addUserScript(WKUserScript(source: "window.__FOCUS_NATIVE__ = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        configureWebBootstrap(configuration.userContentController)
         let root = Bundle.main.resourceURL!.appendingPathComponent("Web")
         configuration.setURLSchemeHandler(BundleSchemeHandler(root: root), forURLScheme: "focuson")
         webView = WKWebView(frame: .zero, configuration: configuration)
@@ -125,6 +142,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     @objc func showMonitorDiagnostics() {
         monitorDiagnostics.update(manager.diagnosticText); monitorDiagnostics.show()
     }
+    private func configureRecording() {
+        let url = smokeDirectory.map { URL(fileURLWithPath: $0).appendingPathComponent("monitoring.sqlite3") }
+            ?? RecordingStore.defaultURL(development: Bundle.main.bundleIdentifier == "com.focuson.dev")
+        let environment = smokeDirectory == nil ? ProcessInfo.processInfo.environment : [:]
+        historyReader = RecordingHistoryReader(databaseURL: url)
+        do {
+            let foreground: () -> String? = smokeDirectory == nil ? ForegroundApplication.bundleID : { "com.focuson.fixture" }
+            manager.recording = try SessionRecording(url: url, rules: SessionRecording.rules(environment: environment), foregroundApp: foreground) {
+                [weak self] code, message in
+                self?.recordingStatus = ["code": code, "message": message]
+                self?.emit("focus-native-recording", detail: ["code": code, "message": message])
+            }
+        } catch {
+            recordingStatus = ["code": "error", "message": "本机记录暂不可用：\(error.localizedDescription)"]
+        }
+    }
+
     private func loadSemanticConfiguration() {
         do {
             guard let config = try SemanticConfiguration.discover() else {
@@ -135,18 +169,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             manager.configureSemantic(nil, message: (error as? SemanticConfigurationError)?.errorDescription ?? "无法加载 AI 配置")
         }
     }
+    private func rememberPause() {
+        guard pendingWebPause == nil, let schedule = manager.schedule, schedule.running,
+              let id = schedule.sessionId, let start = schedule.startedAt else { return }
+        let now = Date().timeIntervalSince1970
+        let elapsed = min(schedule.phases.reduce(0) { $0 + $1.seconds }, schedule.elapsed + max(0, now - start))
+        pendingWebPause = NativePause(sessionID: id, atMilliseconds: now * 1000, elapsedSeconds: elapsed)
+    }
+    private func configureWebBootstrap(_ controller: WKUserContentController) {
+        // Restore a renderer that died during a native pause before React settles its timer.
+        var source = "window.__FOCUS_NATIVE__ = true; window.__FOCUS_NATIVE_DEADLINE__ = true;"
+        if let pendingWebPause, let data = try? JSONSerialization.data(withJSONObject: pendingWebPause.detail) {
+            source += "window.__FOCUS_NATIVE_PAUSE__ = " + String(decoding: data, as: UTF8.self) + ";"
+        }
+        controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
     @objc func pause() {
+        rememberPause()
         menuBar.pause()
         cameraBridgeGeneration += 1
         eyeDebug.stop()
         manager.stop()
-        emit("focus-native-pause", detail: [:])
+        emit("focus-native-pause", detail: pendingWebPause?.detail ?? [:])
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { pause(); return true }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showWindow(); return true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateNow }
         quitting = true
+        rememberPause()
         eyeDebug.stop { [weak self] in
             guard let self else { sender.reply(toApplicationShouldTerminate: true); return }
             self.manager.shutdown { [weak self] in
@@ -156,7 +208,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                 guard !replied else { return }
                 replied = true; sender.reply(toApplicationShouldTerminate: true)
             }
-            self.webView.evaluateJavaScript("window.dispatchEvent(new Event('focus-native-pause'))") { _, _ in
+            let data = try? JSONSerialization.data(withJSONObject: self.pendingWebPause?.detail ?? [:])
+            let detail = data.map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            self.webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('focus-native-pause',{detail:\(detail)}))") { _, _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: finish)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: finish)
@@ -175,23 +229,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             guard let value = body["theme"] as? String, let theme = PetTheme(rawValue: value) else { return }
             manager.reminder.theme = theme
             manager.phaseReminder.theme = theme
+            manager.recording?.pilotPet.theme = theme
             menuBar.dark = value == "dark"
         case "sync":
             guard let data = body["schedule"], let json = try? JSONSerialization.data(withJSONObject: data),
                   let schedule = try? JSONDecoder().decode(FocusSchedule.self, from: json) else { manager.stop(); return }
             let semanticEnabled = body["semanticEnabled"] as? Bool ?? false
             let taskTitle = body["taskTitle"] as? String ?? ""
-            menuBar.synchronize(schedule, taskTitle: taskTitle)
+            if let pendingWebPause {
+                guard pendingWebPause.accepts(schedule) else { return }
+                self.pendingWebPause = nil
+                configureWebBootstrap(webView.configuration.userContentController)
+            }
             // Smoke tests never request access to the user's camera.
-            if smokeDirectory != nil && (schedule.monitoring || semanticEnabled) { return }
+            if smokeDirectory != nil && (schedule.monitoring || semanticEnabled) {
+                menuBar.synchronize(schedule, taskTitle: taskTitle)
+                return
+            }
             cameraBridgeGeneration += 1
             let token = cameraBridgeGeneration
-            if schedule.running && eyeDebug.isRunning {
-                eyeDebug.stop { [weak self] in
-                    guard let self, !self.quitting, self.cameraBridgeGeneration == token else { return }
-                    self.manager.synchronize(schedule, semanticEnabled: semanticEnabled, taskTitle: taskTitle)
+            let synchronize = { [weak self] in
+                guard let self, !self.quitting, self.cameraBridgeGeneration == token else { return }
+                if self.manager.synchronize(schedule, semanticEnabled: semanticEnabled, taskTitle: taskTitle) {
+                    self.menuBar.synchronize(schedule, taskTitle: taskTitle)
                 }
-            } else { manager.synchronize(schedule, semanticEnabled: semanticEnabled, taskTitle: taskTitle) }
+            }
+            if schedule.running && eyeDebug.isRunning { eyeDebug.stop(completion: synchronize) }
+            else { synchronize() }
+        case "historyRounds", "historyDetail":
+            guard let requestID = body["requestID"] as? String else { return }
+            let roundID = body["roundID"] as? String
+            guard command == "historyRounds" || roundID != nil else { return }
+            historyReader?.read(requestID: requestID, roundID: command == "historyDetail" ? roundID : nil) { [weak self] payload in
+                self?.emit("focus-native-history", detail: payload)
+            }
+        case "confirmDeadline":
+            if let pendingWebPause { emit("focus-native-pause", detail: pendingWebPause.detail); return }
+            let now = Date().timeIntervalSince1970
+            guard let id = body["sessionId"] as? String, let schedule = manager.schedule,
+                  schedule.running, schedule.sessionId == id, schedule.position(at: now) == nil else { return }
+            emit("focus-native-deadline", detail: ["sessionId": id, "at": now * 1000])
         case "minimizeToMenuBar": minimizeToMenuBar()
         case "eyeTest": eyeDebug.show()
         case "monitorDiagnostics": showMonitorDiagnostics()
@@ -202,6 +279,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
         case "ready":
             emit("focus-native-status", detail: ["code": "idle", "message": "摄像头仅在专注时开启"])
+            emit("focus-native-recording", detail: recordingStatus)
+            if let pendingWebPause { emit("focus-native-pause", detail: pendingWebPause.detail) }
             emit("focus-native-ai", detail: ["message": manager.semanticMessage])
         default: break
         }
@@ -216,7 +295,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         decisionHandler(url?.scheme == "focuson" && url?.host == "app" ? .allow : .cancel)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        manager.stop(); webView.reload()
+        rememberPause()
+        configureWebBootstrap(webView.configuration.userContentController)
+        cameraBridgeGeneration += 1
+        menuBar.pause()
+        manager.stop()
+        webView.reload()
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         fputs("Focus On: bundled UI loaded\n", stderr)

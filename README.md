@@ -40,7 +40,7 @@
   </tr>
   <tr>
     <td align="center"><sub>休息有自己的颜色，也可以一键跳过</sub></td>
-    <td align="center"><sub>历史任务按天分组，逐段记录专注</sub></td>
+    <td align="center"><sub>点七日柱状图选日期，点时长查看每轮专注</sub></td>
   </tr>
 </table>
 
@@ -91,6 +91,26 @@ npm run mac:open
 也可以一行命令打出自己的 DMG：`npm run mac:dmg`。
 
 **只想在浏览器里试试**：`npm install && npm run dev`，打开终端显示的本地地址即可使用任务与计时功能（摄像头提醒为 macOS 应用专属）。
+
+## 本机记录与离线回放
+
+macOS 版在运行中的专注阶段每秒记录前台应用的 bundle ID。摄像头和 AI 均可关闭，离座时计时继续。已开启的视觉来源只把可用的头姿数值、在席状态和分类结果写入记录。逐秒样本、片段和手动标签在本机保留 30 天。
+
+点主页面「今日已完成」旁的三横线进入历史。上方点柱子切换每日专注统计，下方按「今天」「昨天」「前天」「更早些时间」列出全部已完成任务。点当天专注总时长或任务行的时长，可进入对应的单轮详情。当天有多轮时，可按开始时间切换，查看实际使用过的 App、各自的停留时长和提醒。缺少采样的时间标为「未识别时段」。左箭头回到原来选中的日期，上箭头直接回主页面。
+
+用开发版完成一轮后，在仓库根目录运行以下命令。先从列表复制轮次 ID，再从回放结果复制片段 ID。
+
+```sh
+npm run replay -- --dev list
+npm run replay -- --dev replay '轮次ID' --features
+npm run replay -- --dev label '轮次ID' '片段ID' focused
+```
+
+正式版省略 `--dev`。也可用 `--db 文件路径` 指向测试库。输出中 `matchesLive` 表示回放与现场记录逐项一致，`proposedAtSecond` 是拟提醒时刻，`shownReminders` 是实际展示事件。暂停会打断连续证据，缺采样记作未知。标签可选 `focused` 或 `distracted`。
+
+回放中的 `watchedApp` 表示停留规则指定的目标，默认是 Finder（30 秒）。实际使用过的 App 见历史详情，命令行可查看各片段的 `appID`。在回放命令后加上 `--app com.apple.Safari --seconds 45`，可在同一份记录上重算 Safari 停留 45 秒的结果。要试用真实提醒，可用 `FOCUS_ON_WATCH_APP=com.apple.Safari FOCUS_ON_REMINDER_STRATEGY=dwell npm run mac:dev` 启动新轮。规则和策略在每轮开始时固定。此阶段只有持续停留规则，分神预算为 0。
+
+运行 `npm run test:recording` 验证 25 / 5 / 25 分钟的加速记录与回放。在 macOS 上，`npm run mac:dev -- --smoke-test "$(mktemp -d)" --recording-only` 会打开打包应用，用临时数据库验证开始、最小化、暂停、继续和到点结算。
 
 ## 技术一瞥
 

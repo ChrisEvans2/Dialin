@@ -90,10 +90,63 @@ test('native bridge carries the full plan and pause/reset/completion lifecycle',
   await page.getByRole('button', { name: '继续任务' }).click();
   expect((await lastSchedule(page))?.running).toBe(true);
   await page.clock.fastForward(2070_000);
-  await expect(page.locator('[role="status"]').first()).toHaveText('本次专注已完成');
+  await expect(slider).toHaveAttribute('aria-valuenow', '35');
+  await expect(page.locator('.dial-time')).toHaveText('35:00');
   expect((await lastSchedule(page))?.running).toBe(false);
-  await page.getByRole('button', { name: '重置计时' }).click();
+  await expect(page.getByRole('button', { name: '重置计时' })).toBeHidden();
+  await page.getByRole('button', { name: '开始任务' }).click();
+  expect((await lastSchedule(page))?.running).toBe(true);
   expect((await lastSchedule(page))?.elapsed).toBe(0);
+});
+
+test('a delayed native pause settles at the native timestamp before and after a renderer reload', async ({ page }) => {
+  const start = new Date('2026-09-24T08:00:00Z');
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start);
+  await page.addInitScript(() => { window.__FOCUS_NATIVE_DEADLINE__ = true; });
+  await nativeFixture(page);
+  await page.getByRole('textbox').fill('校验暂停结算');
+  await page.getByRole('button', { name: '开始任务' }).click();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!));
+  const pause = { sessionId: saved.session.id, at: start.getTime() + 3_000 };
+  await page.clock.fastForward(30 * 60_000);
+  const requested = await page.evaluate(() => (window as unknown as { nativeMessages: Array<{ command: string }> }).nativeMessages.some(m => m.command === 'confirmDeadline'));
+  expect(requested).toBe(true);
+  await page.evaluate(detail => window.dispatchEvent(new CustomEvent('focus-native-pause', { detail })), pause);
+  await expect(page.getByRole('button', { name: '继续任务' })).toBeVisible();
+  expect((await lastSchedule(page))?.elapsed).toBe(3);
+  let state = await page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!));
+  expect([state.tasks[0].focusSeconds, state.stats.count]).toEqual([3, 0]);
+
+  await page.getByRole('button', { name: '继续任务' }).click();
+  await page.clock.fastForward(25 * 60_000);
+  await page.evaluate(sessionId => window.dispatchEvent(new CustomEvent('focus-native-deadline', {
+    detail: { sessionId, at: Date.now() },
+  })), saved.session.id);
+  await expect(page.getByRole('slider', { name: '专注时长' })).toHaveAttribute('aria-valuenow', '25');
+  await expect(page.getByRole('button', { name: '开始任务' })).toBeVisible();
+  state = await page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!));
+  expect([state.tasks[0].focusSeconds, state.stats.count]).toEqual([1500, 1]);
+  await page.getByRole('button', { name: '开始任务' }).click();
+  const restarted = await page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!).session);
+  expect(restarted.id).not.toBe(saved.session.id);
+  await page.evaluate(sessionId => {
+    const detail = { sessionId, at: Date.now() };
+    window.dispatchEvent(new CustomEvent('focus-native-deadline', { detail }));
+    window.dispatchEvent(new CustomEvent('focus-native-pause', { detail }));
+  }, saved.session.id);
+  await expect(page.getByRole('button', { name: '暂停任务' })).toBeVisible();
+  expect((await lastSchedule(page))?.running).toBe(true);
+  await expect(page.locator('.app-footer strong')).toHaveText('1');
+
+  await page.addInitScript(({ saved, pause }) => {
+    localStorage.setItem('focus-on.v1', JSON.stringify(saved));
+    (window as unknown as { __FOCUS_NATIVE_PAUSE__: typeof pause }).__FOCUS_NATIVE_PAUSE__ = pause;
+  }, { saved, pause });
+  await page.clock.fastForward(30 * 60_000);
+  await page.reload();
+  await expect(page.getByRole('button', { name: '继续任务' })).toBeVisible();
+  expect((await lastSchedule(page))?.elapsed).toBe(3);
 });
 
 test('camera preference, unavailable status and recovery actions are explicit', async ({ page }) => {
@@ -111,6 +164,10 @@ test('camera preference, unavailable status and recovery actions are explicit', 
   await page.getByRole('switch', { name: '摄像头专注提醒' }).uncheck();
   expect((await lastSchedule(page))?.monitoring).toBe(false);
   await expect(page.locator('.monitor-status')).toHaveText('仅计时');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('focus-native-recording', {
+    detail: { code: 'recording', message: '正按秒在本机记录前台应用标识' },
+  })));
+  await expect(page.locator('.monitor-status')).toHaveText('本机记录中');
   await page.reload();
   expect((await lastSchedule(page))?.monitoring).toBe(false);
 });

@@ -2,6 +2,7 @@ import FocusVision
 import AppKit
 import WebKit
 import FocusCore
+import FocusStorage
 import CoreVideo
 
 extension AppDelegate {
@@ -31,6 +32,7 @@ extension AppDelegate {
                     try finish()
                     return
                 }
+                try checkRecordingPresentation(require: require)
                 let count = try await webView.evaluateJavaScript("document.querySelectorAll('.start-button').length") as? Int
                 try require(count == 1, "Bundled React UI loads in WKWebView without a server")
                 _ = try await webView.evaluateJavaScript("document.querySelector('.settings-button').click()")
@@ -72,13 +74,31 @@ extension AppDelegate {
                     monitoring: false, sessionId: "menu-bar-check")
                 try require(MenuBarController.summary(schedule: schedule, taskTitle: "任务", at: 101) == "专注中 · 剩余 14:59\n任务" &&
                             MenuBarController.summary(schedule: schedule, taskTitle: "任务", at: 1000) == "休息中 · 剩余 05:00\n任务" &&
-                            MenuBarController.summary(schedule: schedule, taskTitle: "任务", at: 2200) == "本次专注已完成 · 00:00\n任务",
-                            "Menu-bar tooltip follows focus, break and completion deadlines without WebKit ticks")
+                            MenuBarController.summary(schedule: schedule, taskTitle: "任务", at: 2200) == "尚未开始 · 剩余 15:00\n任务",
+                            "Menu bar follows focus and break, then restores the original setup without WebKit ticks")
                 pause()
                 try await Task.sleep(nanoseconds: 350_000_000)
                 let paused = try await webView.evaluateJavaScript("JSON.parse(localStorage.getItem('focus-on.v1')).session.startedAt === null") as? Bool
                 try require(paused == true && manager.schedule?.running == false, "Native pause updates and persists the React timer")
                 try require(menuBar.tooltipText.contains("已暂停") == true, "Menu-bar tooltip reflects native pause")
+                let databaseURL = URL(fileURLWithPath: directory).appendingPathComponent("monitoring.sqlite3")
+                let reader = try RecordingStore(url: databaseURL, readOnly: true)
+                let recorded = try reader.rounds().first { $0.sessionID == manager.schedule?.sessionId }
+                try require(recorded?.taskID != nil && recorded?.taskID == manager.schedule?.taskId,
+                            "The bundled UI bridges the stable task ID to a recorded focus round")
+                if let recorded {
+                    let saved = try reader.recording(recorded.id)
+                    let replay = RecordingReplay.run(features: saved.features, rules: recorded.rules, coveredSeconds: recorded.coveredSeconds)
+                    try require(recorded.status == "paused" && saved.features.count >= 2 &&
+                                saved.features.allSatisfy { $0.vision == nil && $0.classification == nil } &&
+                                replay == saved.segments && saved.reminders.isEmpty,
+                                "A minimized camera-off session records locally and replays the same decisions")
+                    if CommandLine.arguments.contains("--recording-only") {
+                        try await checkRecordedDeadline(recorded.id, in: reader, require: require)
+                        try finish()
+                        return
+                    }
+                }
                 try await checkMenuBarPopover(directory: directory, require: require)
                 _ = try await webView.evaluateJavaScript("document.querySelector('.complete-task').click()")
                 try await Task.sleep(nanoseconds: 100_000_000)
@@ -194,6 +214,7 @@ extension AppDelegate {
 
     @MainActor
     private func checkHistoryUI(directory: String, require: (Bool, String) throws -> Void) async throws {
+        showWindow()
         _ = try await webView.evaluateJavaScript("""
         (() => {
           const input = document.querySelector('#task-input');
@@ -227,13 +248,17 @@ extension AppDelegate {
         """) as? Bool
         try require(saved == true, "Native reminder bridge deduplicates and persists completed task metrics in WebKit")
         _ = try await webView.evaluateJavaScript("document.querySelector('.history-toggle').click()")
-        try await Task.sleep(nanoseconds: 700_000_000)
-        let visible = try await webView.evaluateJavaScript("""
-        document.querySelector('.history-title').textContent === '验证历史任务' &&
-        getComputedStyle(document.querySelector('.workspace')).visibility === 'hidden' &&
-        document.querySelector('.history-page input') === null
-        """) as? Bool
-        try require(visible == true, "Native history page replaces the workspace without a composer")
+        var visible = false
+        for _ in 0..<30 {
+            visible = try await webView.evaluateJavaScript("""
+            document.querySelector('.history-title')?.textContent === '验证历史任务' &&
+            getComputedStyle(document.querySelector('.workspace')).visibility === 'hidden' &&
+            document.querySelector('.history-page input') === null
+            """) as? Bool == true
+            if visible { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        try require(visible, "Native history page replaces the workspace without a composer")
         let image = try await webView.takeSnapshot(configuration: nil)
         if let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
            let png = bitmap.representation(using: .png, properties: [:]) {

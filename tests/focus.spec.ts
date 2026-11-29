@@ -39,7 +39,7 @@ test('zero minutes disables the start button and the minus adjustment', async ({
   await expect(page.locator('.dial-time')).toHaveText('00:00');
   const start = page.getByRole('button', { name: '开始任务' });
   await expect(start).toBeDisabled();
-  expect(await start.evaluate(el => parseFloat(getComputedStyle(el).opacity))).toBeLessThan(1);
+  await expect.poll(() => start.evaluate(el => parseFloat(getComputedStyle(el).opacity))).toBeLessThan(1);
   await expect(page.getByRole('button', { name: '减少 5 分钟' })).toBeDisabled();
   // Keyboard shortcuts cannot start a zero-minute session either.
   await page.waitForFunction(() => localStorage.getItem('focus-on.v1') !== null);
@@ -193,10 +193,43 @@ test('timer pauses, reloads and advances into break and second focus', async ({ 
   await expect(page.locator('.dial')).not.toHaveClass(/on-break/);
   await expect(page.locator('.dial-time')).toHaveText('25:00');
   await page.clock.fastForward(1500_000);
-  await expect(page.locator('[role="status"]').first()).toHaveText('本次专注已完成');
+  await expect(slider).toHaveAttribute('aria-valuenow', '55');
+  await expect(page.locator('.dial-time')).toHaveText('55:00');
+  await expect(page.getByRole('button', { name: '重置计时' })).toBeHidden();
   await expect(page.locator('.app-footer strong')).toHaveText('1');
   await page.reload();
   await expect(page.locator('.app-footer strong')).toHaveText('1');
+  await expect(slider).toHaveAttribute('aria-valuenow', '55');
+  await slider.press('PageDown');
+  await expect(page.locator('.dial-time')).toHaveText('50:00');
+  await page.getByRole('button', { name: '开始任务' }).click();
+  await expect(page.locator('.dial-time')).toHaveText('22:30');
+  await expect(page.locator('.app-footer strong')).toHaveText('1');
+});
+
+test('an already settled timer from an older save opens ready for a new round', async ({ page }) => {
+  const today = new Date(2026, 8, 24, 12);
+  await page.clock.pauseAt(today);
+  await page.addInitScript(() => localStorage.setItem('focus-on.v1', JSON.stringify({
+    minutes: 20, tasks: [{ id: 'task', title: '整理笔记', focusSeconds: 1200 }],
+    session: { id: 'previous', minutes: 20, elapsed: 1200, startedAt: null, done: true,
+      creditedFocusSeconds: 1200, taskId: 'task', distractionIDs: [] },
+    stats: { day: '2026-9-24', count: 3 },
+  })));
+  await page.goto('/');
+  const slider = page.getByRole('slider', { name: '专注时长' });
+  await expect(slider).toHaveAttribute('aria-valuenow', '20');
+  await expect(page.locator('.dial-time')).toHaveText('20:00');
+  await expect(page.getByRole('heading', { name: '整理笔记' })).toBeVisible();
+  await expect(page.locator('.app-footer strong')).toHaveText('3');
+  await page.getByRole('button', { name: '增加 5 分钟' }).click();
+  await expect(slider).toHaveAttribute('aria-valuenow', '25');
+  await page.getByRole('button', { name: '开始任务' }).click();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!));
+  expect(saved.session.id).not.toBe('previous');
+  expect(saved.session).toMatchObject({ elapsed: 0, minutes: 25, taskId: 'task' });
+  expect(saved.stats.count).toBe(3);
+  expect(saved.tasks[0].focusSeconds).toBe(1200);
 });
 
 test('settings, queue, smaller windows and reduced motion', async ({ page }) => {

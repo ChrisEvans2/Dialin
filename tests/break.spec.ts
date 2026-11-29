@@ -34,7 +34,9 @@ for (const theme of ['light', 'dark']) {
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!));
     expect(saved.tasks[0].focusSeconds).toBe(1800);
     expect(saved.stats.count).toBe(1);
-    expect(saved.session.done).toBe(true);
+    await expect(slider).toHaveAttribute('aria-valuenow', '35');
+    await expect(page.locator('.dial-time')).toHaveText('35:00');
+    await expect(page.getByRole('button', { name: '开始任务' })).toBeEnabled();
   });
 }
 

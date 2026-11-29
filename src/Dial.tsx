@@ -4,7 +4,7 @@ import { angleDelta, clampMinutes, clockText } from './session';
 
 type Props = {
   minutes: number; onChange: (minutes: number) => void; locked: boolean;
-  remaining: number; phaseSeconds: number; phase: 'focus' | 'break'; nextPhase?: 'focus' | 'break'; done: boolean;
+  remaining: number; phaseSeconds: number; phase: 'focus' | 'break'; nextPhase?: 'focus' | 'break';
 };
 const point = (angle: number, radius: number) => ({ x: 180 + Math.sin(angle * Math.PI / 180) * radius, y: 180 - Math.cos(angle * Math.PI / 180) * radius });
 const ticks = Array.from({ length: 60 }, (_, i) => {
@@ -14,15 +14,13 @@ const ticks = Array.from({ length: 60 }, (_, i) => {
   return <line key={i} className={major ? 'tick major' : 'tick'} x1={start.x} y1={start.y} x2={end.x} y2={end.y} />;
 });
 
-export const Dial = memo(function Dial({ minutes, onChange, locked, remaining, phaseSeconds, phase, nextPhase, done }: Props) {
+export const Dial = memo(function Dial({ minutes, onChange, locked, remaining, phaseSeconds, phase, nextPhase }: Props) {
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ angle: number; value: number; pointer: number; bounds: DOMRect } | null>(null);
   const [dragging, setDragging] = useState(false);
-  const shownMinutes = locked ? remaining / 60 : minutes;
   const fraction = locked ? remaining / phaseSeconds : Math.min(minutes, 60) / 60;
   const handle = point((locked ? fraction * 60 : minutes) * 6, 151);
   const second = !locked && minutes > 60;
-  const showOutcome = locked && !done;
   const outcome = nextPhase === 'break' ? '后休息' : nextPhase === 'focus' ? '后继续' : '后停止';
   function pointerAngle(e: PointerEvent, rect: DOMRect) {
     return (Math.atan2(e.clientX - rect.left - rect.width / 2, -(e.clientY - rect.top - rect.height / 2)) * 180 / Math.PI + 360) % 360;
@@ -59,7 +57,7 @@ export const Dial = memo(function Dial({ minutes, onChange, locked, remaining, p
     const values: Record<string, number> = { ArrowRight: minutes + 1, ArrowUp: minutes + 1, ArrowLeft: minutes - 1, ArrowDown: minutes - 1, PageUp: minutes + 5, PageDown: minutes - 5, Home: 0, End: 120 };
     if (e.key in values) { e.preventDefault(); onChange(clampMinutes(values[e.key])); }
   }
-  return <div className={`dial ${dragging ? 'dragging' : ''} ${phase === 'break' && locked ? 'on-break' : ''} ${minutes >= 35 ? 'includes-break' : ''} ${showOutcome ? 'has-outcome' : ''}`}>
+  return <div className={`dial ${dragging ? 'dragging' : ''} ${phase === 'break' && locked ? 'on-break' : ''} ${minutes >= 35 ? 'includes-break' : ''} ${locked ? 'has-outcome' : ''}`}>
     <svg ref={svg} viewBox="0 0 360 360" className="dial-svg" onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} aria-label="专注时钟">
       <circle className="dial-face" cx="180" cy="180" r="164" />
       <circle className="dial-track" cx="180" cy="180" r="151" />
@@ -72,8 +70,8 @@ export const Dial = memo(function Dial({ minutes, onChange, locked, remaining, p
       </g>}
     </svg>
     <div className="dial-content">
-      <strong className="dial-time">{clockText(locked ? remaining : shownMinutes * 60)}</strong>
-      {showOutcome && <span className={`dial-outcome ${nextPhase === 'break' ? 'rest-next' : ''}`}>{outcome}</span>}
+      <strong className="dial-time">{clockText(locked ? remaining : minutes * 60)}</strong>
+      {locked && <span className={`dial-outcome ${nextPhase === 'break' ? 'rest-next' : ''}`}>{outcome}</span>}
     </div>
   </div>;
 });

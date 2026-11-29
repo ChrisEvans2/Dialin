@@ -4,6 +4,7 @@ import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/
 import { ArrowElbowDownLeft, Check, GearSix, Minus, Pause, PencilSimple, Play, Plus, ArrowCounterClockwise, Medal, List, X, SkipForward } from '@phosphor-icons/react';
 import { Dial } from './Dial';
 import { dayKey, sessionView } from './session';
+import { useSessionClock } from './useSessionClock';
 import { HistoryPanel } from './HistoryPanel';
 import { createID, loadState, reducer, STORAGE } from './store';
 import type { Action, Task } from './store';
@@ -54,7 +55,7 @@ function App() {
   function closeHistory() {
     setSliding(true); setHistoryOpen(false);
   }
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useSessionClock(state.session, dispatch);
   const [notice, setNotice] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const audio = useRef<AudioContext | null>(null);
@@ -66,11 +67,14 @@ function App() {
   const resting = locked && view.phase.kind === 'break';
   const current = state.tasks[0];
   const phaseKey = state.session ? `${view.index}:${state.session.done}` : '';
-  const monitor = useNativeMonitoring(state.session, () => {
-    const time = Date.now(); setNow(time); dispatch({ type: 'pause', now: time });
+  const monitor = useNativeMonitoring(state.session, (at, sessionId) => {
+    const time = Date.now(); setNow(time); dispatch({ type: 'pause', now: at ?? time, sessionId });
   }, current?.title ?? '', state.minutes);
   const monitoringEnabled = monitor.enabled || monitor.aiEnabled;
-  const monitoringMessage = monitoringEnabled ? monitor.status.message : '仅计时 · 摄像头已关闭';
+  const cameraLabel = monitoringEnabled ? monitorLabels[monitor.status.code] ?? '专注提醒' : '仅计时';
+  const monitorLabel = monitor.recording.code === 'error' ? '记录不可用'
+    : !monitoringEnabled && monitor.recording.code === 'recording' ? '本机记录中' : cameraLabel;
+  const monitoringMessage = [monitoringEnabled ? monitor.status.message : '摄像头已关闭', monitor.recording.message].filter(Boolean).join(' · ');
   const canRetryCamera = ['unavailable', 'unknown'].includes(monitor.status.code);
 
   useNativeDistractions(event => dispatch({ type: 'distraction', ...event }));
@@ -90,14 +94,6 @@ function App() {
   }, []);
 
   useEffect(() => { try { localStorage.setItem(STORAGE, JSON.stringify(state)); } catch { setNotice('浏览器未允许保存，当前页面仍可正常使用'); } }, [state]);
-  useEffect(() => {
-    if (!running) return;
-    const update = () => { const time = Date.now(); setNow(time); dispatch({ type: 'tick', now: time }); };
-    update();
-    const id = window.setInterval(update, 250);
-    document.addEventListener('visibilitychange', update);
-    return () => { clearInterval(id); document.removeEventListener('visibilitychange', update); };
-  }, [running]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 3000); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => {
     if (phaseKey && previousPhase.current && phaseKey !== previousPhase.current && state.sound && audio.current) {
@@ -128,7 +124,7 @@ function App() {
   useEffect(() => {
     const key = (e: globalThis.KeyboardEvent) => {
       if (dialog.current?.open || e.isComposing) return;
-      if (historyOpen && e.key === 'Escape') { e.preventDefault(); closeHistory(); return; }
+      if (historyOpen && e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closeHistory(); return; }
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); toggle(); }
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
@@ -163,7 +159,10 @@ function App() {
         onAnimationComplete={() => {
           if (!sliding) return;
           setSliding(false);
-          if (historyOpen) document.getElementById('history-heading')?.focus({ preventScroll: true });
+          if (historyOpen) {
+            const heading = document.querySelector('.history-pages[data-detail="true"]') ? 'round-heading' : 'history-heading';
+            document.getElementById(heading)?.focus({ preventScroll: true });
+          }
           else {
             setHistoryMounted(false);
             historyButton.current?.focus({ preventScroll: true });
@@ -174,7 +173,7 @@ function App() {
         <div className="brand"><span className="brand-symbol"><span /></span><span className="brand-en">focus on</span></div>
         <div className="header-actions">
           {monitor.native && <span className={`monitor-status monitor-${monitoringEnabled ? monitor.status.code : 'idle'}`} title={monitoringMessage}>
-            <span className="monitor-dot" aria-hidden="true" />{monitoringEnabled ? monitorLabels[monitor.status.code] ?? '专注提醒' : '仅计时'}
+            <span className="monitor-dot" aria-hidden="true" />{monitorLabel}
           </span>}
           {monitor.native && <button className="icon-button minimize-button" aria-label="最小化到菜单栏" title="最小化到菜单栏，计时继续" onClick={() => nativeCommand('minimizeToMenuBar')}><Minus size={22} /></button>}
         <button className="icon-button settings-button" aria-label="设置" onClick={() => dialog.current?.showModal()}><GearSix size={22} /></button></div>
@@ -192,7 +191,7 @@ function App() {
           </AnimatePresence>
 
           <motion.section layout className="timer-section" aria-label="专注计时器">
-            <Dial minutes={state.minutes} onChange={duration} locked={locked || !!state.session?.done} remaining={view.remaining} phaseSeconds={view.phase.seconds} phase={view.phase.kind} nextPhase={view.plan[view.index + 1]?.kind} done={!!state.session?.done} />
+            <Dial minutes={state.minutes} onChange={duration} locked={locked} remaining={view.remaining} phaseSeconds={view.phase.seconds} phase={view.phase.kind} nextPhase={view.plan[view.index + 1]?.kind} />
             <div className="timer-adjust" style={resting ? { visibility: 'hidden' } : undefined}>
               <button className="adjust-button" aria-label="减少 5 分钟" disabled={locked || state.minutes <= 0} onClick={() => duration(state.minutes - 5)}><Minus size={16} /></button>
               <button className="adjust-button" aria-label="增加 5 分钟" disabled={locked || state.minutes >= 120} onClick={() => duration(state.minutes + 5)}><Plus size={16} /></button>
@@ -204,7 +203,7 @@ function App() {
         <div className="session-controls">
           <div className="action-row">
             <button className={`start-button${resting ? ' rest-button' : ''}`} disabled={!locked && state.minutes < 1} onClick={toggle}>{resting ? <SkipForward size={20} weight="fill" /> : running ? <Pause size={20} weight="fill" /> : <Play size={20} weight="fill" />}<span>{resting ? '跳过休息' : running ? '暂停任务' : locked ? '继续任务' : '开始任务'}</span></button>
-            {state.session && !resting && <button className="reset-button icon-button" aria-label="重置计时" onClick={() => { dispatch({ type: 'reset', now: Date.now() }); setNotice('计时已重置'); }}><ArrowCounterClockwise size={21} /></button>}
+            {locked && !resting && <button className="reset-button icon-button" aria-label="重置计时" onClick={() => { dispatch({ type: 'reset', now: Date.now() }); setNotice('计时已重置'); }}><ArrowCounterClockwise size={21} /></button>}
           </div>
         </div>
         <footer className="app-footer"><span><Medal size={18} />今日已完成 <strong>{state.stats.day === dayKey(now) ? state.stats.count : 0}</strong> 次专注</span>
@@ -213,7 +212,9 @@ function App() {
       </main>
       </div>
       {historyMounted && <div className="history-page" inert={!historyOpen} aria-hidden={!historyOpen}>
-        <HistoryPanel tasks={state.history} onClose={closeHistory} onDelete={id => { dispatch({ type: 'delete-history', id }); setNotice('历史记录已删除'); }} />
+        <HistoryPanel tasks={state.history} active={state.tasks} freeSpans={state.freeSpans} live={running}
+          refreshKey={[state.session?.id, state.session?.startedAt, state.session?.elapsed, state.session?.done].join('/')}
+          onClose={closeHistory} onDelete={id => { dispatch({ type: 'delete-history', id }); setNotice('历史记录已删除'); }} />
       </div>}
       </motion.div>
       </div>

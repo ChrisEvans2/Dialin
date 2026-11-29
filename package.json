@@ -13,6 +13,8 @@
     "mac:dmg": "bash scripts/build-dmg.sh",
     "mac:open": "open \"build/Focus On.app\"",
     "test:native": "swift run --package-path macos FocusCoreChecks",
+    "test:recording": "swift build --package-path macos --product FocusReplay && swift run --package-path macos FocusRecordingChecks --check-cli",
+    "replay": "swift run --package-path macos FocusReplay",
     "test:semantic": "swift run --package-path macos FocusSemanticChecks",
     "test:mac": "bash scripts/smoke-macos.sh",
     "gaze:debug": "bash scripts/gaze-debug.sh",

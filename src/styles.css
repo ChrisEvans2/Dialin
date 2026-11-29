@@ -124,29 +124,6 @@ button svg { flex-shrink: 0; }
 .page-track { position: relative; }
 .page-inactive { visibility: hidden; }
 .history-page { position: absolute; top: 100%; left: 0; width: 100%; height: 100%; background: var(--canvas); }
-.history-sheet { height: 100%; padding: 36px 64px 28px; display: flex; flex-direction: column; }
-.history-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 28px; flex-shrink: 0; }
-.history-heading h1 { margin: 0; font-size: 27px; font-weight: 550; letter-spacing: -.5px; outline: none; }
-.history-heading p { margin: 9px 0 0; color: var(--muted); font-size: 12px; }
-.history-heading .icon-button { flex-shrink: 0; }
-.history-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #c4cdc0 transparent; padding: 3px 12px 16px 3px; margin-left: -3px; }
-.history-scroll:focus-visible { outline: 2px solid #78998a; outline-offset: 2px; }
-.history-day + .history-day { margin-top: 32px; }
-.history-day h2 { font-size: 12px; font-weight: 500; letter-spacing: .4px; color: var(--muted); margin: 0 0 4px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.history-day ul { margin: 0; padding: 0; list-style: none; }
-.history-task { display: flex; align-items: flex-start; gap: 14px; padding: 19px 0; border-bottom: 1px solid #e5e7e080; }
-.history-task:last-child { border-bottom: 0; }
-.history-check { color: #8ca391; margin-top: 5px; flex-shrink: 0; }
-.history-task-content { min-width: 0; flex: 1; }
-.history-delete { flex-shrink: 0; color: #8b978b; width: 32px; height: 32px; }
-.history-delete:hover { color: #965c4e; background: #f0e8e2; }
-.history-title { font-size: 21px; font-weight: 500; line-height: 1.5; color: #718575; text-decoration-thickness: 1px; text-decoration-color: #94aa99; overflow-wrap: anywhere; }
-.history-details { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; font-size: 12px; line-height: 1.6; color: var(--muted); font-variant-numeric: tabular-nums; }
-.history-spans { display: flex; flex-wrap: wrap; gap: 3px 14px; margin: 5px 0 0; padding: 0; list-style: none; font-size: 11px; line-height: 1.6; color: var(--muted); font-variant-numeric: tabular-nums; }
-.history-spans li::before { content: '· '; }
-.history-empty { text-align: center; color: #849b88; padding: 65px 0; }
-.history-empty p { font-size: 16px; margin: 18px 0 10px; }
-.history-empty span { font-size: 13px; color: var(--muted); }
 .footer-motto { color: #84897e; font-size: 11px; letter-spacing: 1px; }
 .toast { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%) !important; z-index: 10; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px #2e392019; color: var(--green-dark); padding: 15px 21px; display: flex; align-items: center; gap: 9px; font-size: 13px; }
 .settings-dialog { width: 420px; max-width: calc(100vw - 32px); padding: 26px; border: 1px solid var(--line); border-radius: 20px; color: var(--text); background: var(--canvas); box-shadow: 0 24px 80px #22341c25; }
@@ -235,15 +212,8 @@ button svg { flex-shrink: 0; }
 .camera-actions button { border: 1px solid var(--line); background: var(--soft); color: var(--green-dark); border-radius: 8px; padding: 8px 12px; font-size: 12px; }
 .settings-dialog { max-height: calc(100dvh - 48px); overflow-y: auto; }
 @media (max-width: 600px) { .monitor-status { font-size: 10px; max-width: 130px; } .header-actions { gap: 8px; } }
-@media (max-width: 1200px) { .history-sheet { padding-inline: 48px; } }
-@media (max-width: 900px) { .history-sheet { padding-inline: 32px; } }
-@media (max-width: 760px) { .history-sheet { padding-inline: 24px; } }
 @media (max-width: 600px) {
   .page-viewport.is-history, .history-page { height: 100dvh; min-height: 420px; }
-  .history-sheet { padding-top: 28px; padding-bottom: 28px; }
-  .history-heading { margin-bottom: 24px; }
-  .history-title { font-size: 19px; }
-  .history-details { gap: 4px 12px; }
 }
 
 /* The user's explicit choice applies independently of system appearance. */
@@ -257,7 +227,6 @@ button svg { flex-shrink: 0; }
     --accent-soft: color-mix(in srgb, var(--green) 12%, var(--surface));
     --accent-ring: color-mix(in srgb, var(--green) 16%, transparent);
     --accent-track: color-mix(in srgb, var(--green) 42%, var(--surface));
-    --history-accent: color-mix(in srgb, var(--green) 70%, var(--text));
     --rest-soft: color-mix(in srgb, var(--orange) 12%, var(--surface));
     --on-accent: #1b1a19;
     color: var(--text); background: #1b1a19;
@@ -296,10 +265,6 @@ button svg { flex-shrink: 0; }
 :where(:root[data-theme="dark"]) .plan-arrow { color: var(--muted); }
 :where(:root[data-theme="dark"]) .start-button { color: var(--on-accent); box-shadow: 0 8px 16px #00000024; }
 :where(:root[data-theme="dark"]) .start-button:hover:not(:disabled) { background: var(--accent-hover); }
-:where(:root[data-theme="dark"]) .history-task { border-color: color-mix(in srgb, var(--line) 50%, transparent); }
-:where(:root[data-theme="dark"]) .history-check, :where(:root[data-theme="dark"]) .history-delete, :where(:root[data-theme="dark"]) .history-empty { color: var(--history-accent); }
-:where(:root[data-theme="dark"]) .history-title { color: var(--history-accent); text-decoration-color: var(--history-accent); }
-:where(:root[data-theme="dark"]) .history-delete:hover { color: var(--orange); background: var(--rest-soft); }
 :where(:root[data-theme="dark"]) .toast { background: var(--surface); box-shadow: 0 8px 24px #00000040; }
 :where(:root[data-theme="dark"]) .settings-dialog { box-shadow: 0 24px 80px #00000055; }
 :where(:root[data-theme="dark"]) .settings-dialog::backdrop { background: #00000066; }

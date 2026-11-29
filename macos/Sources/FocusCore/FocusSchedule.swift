@@ -14,12 +14,14 @@ public struct FocusSchedule: Codable {
     public let phases: [FocusPhase]
     public let monitoring: Bool
     public let sessionId: String?
+    public let taskId: String?
 
     public init(running: Bool, startedAt: Double?, elapsed: Double,
-                phases: [FocusPhase], monitoring: Bool, sessionId: String? = nil) {
+                phases: [FocusPhase], monitoring: Bool, sessionId: String? = nil, taskId: String? = nil) {
         self.running = running; self.startedAt = startedAt; self.elapsed = elapsed
         self.phases = phases; self.monitoring = monitoring
         self.sessionId = sessionId
+        self.taskId = taskId
     }
     public var isValid: Bool {
         elapsed.isFinite && elapsed >= 0 && elapsed <= 7200 &&
@@ -28,14 +30,19 @@ public struct FocusSchedule: Codable {
         phases.allSatisfy { ["focus", "break"].contains($0.kind) && $0.seconds.isFinite && $0.seconds > 0 } &&
         phases.reduce(0) { $0 + $1.seconds } <= 7200
     }
-    public func phase(at epochSeconds: Double) -> String? {
-        guard isValid, running, let startedAt else { return nil }
-        var remaining = elapsed + max(0, epochSeconds - startedAt)
-        for phase in phases {
-            if remaining < phase.seconds { return phase.kind }
+    public func position(at epochSeconds: Double) -> (index: Int, elapsed: Double)? {
+        guard isValid, epochSeconds.isFinite else { return nil }
+        var remaining = elapsed
+        if running, let startedAt { remaining += max(0, epochSeconds - startedAt) }
+        for (index, phase) in phases.enumerated() {
+            if remaining < phase.seconds { return (index, remaining) }
             remaining -= phase.seconds
         }
         return nil
+    }
+    public func phase(at epochSeconds: Double) -> String? {
+        guard running, let position = position(at: epochSeconds) else { return nil }
+        return phases[position.index].kind
     }
     public func shouldMonitor(at epochSeconds: Double) -> Bool {
         monitoring && phase(at: epochSeconds) == "focus"

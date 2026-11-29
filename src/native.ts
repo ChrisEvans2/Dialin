@@ -6,6 +6,8 @@ type MonitorStatus = { code: string; message: string };
 declare global {
   interface Window {
     __FOCUS_NATIVE__?: boolean;
+    __FOCUS_NATIVE_DEADLINE__?: boolean;
+    __FOCUS_NATIVE_PAUSE__?: { at: number; sessionId: string };
     webkit?: { messageHandlers?: { focusOn?: { postMessage: (message: unknown) => void } } };
   }
 }
@@ -24,7 +26,8 @@ export function useNativeDistractions(onDistraction: (event: DistractionEvent) =
     return () => window.removeEventListener('focus-native-distraction', receive);
   }, [onDistraction]);
 }
-export function useNativeMonitoring(session: Session | null, onPause: () => void, taskTitle: string, minutes: number) {
+export function useNativeMonitoring(session: (Session & { taskId?: string | null }) | null,
+  onPause: (at?: number, sessionId?: string) => void, taskTitle: string, minutes: number) {
   const [enabled, setEnabled] = useState(() => {
     try { return localStorage.getItem('focus-on.camera') !== 'off'; } catch { return true; }
   });
@@ -33,6 +36,7 @@ export function useNativeMonitoring(session: Session | null, onPause: () => void
     try { return localStorage.getItem('focus-on.ai') === 'on'; } catch { return false; }
   });
   const [aiStatus, setAIStatus] = useState('AI 识别未启用');
+  const [recording, setRecording] = useState<MonitorStatus>({ code: 'idle', message: '' });
   useEffect(() => {
     const receive = (event: Event) => {
       const detail = (event as CustomEvent<MonitorStatus>).detail;
@@ -44,20 +48,31 @@ export function useNativeMonitoring(session: Session | null, onPause: () => void
       if (typeof detail?.message === 'string') setAIStatus(detail.message);
     };
     window.addEventListener('focus-native-ai', receiveAI);
+    const receiveRecording = (event: Event) => {
+      const detail = (event as CustomEvent<MonitorStatus>).detail;
+      if (typeof detail?.code === 'string' && typeof detail.message === 'string') setRecording(detail);
+    };
+    window.addEventListener('focus-native-recording', receiveRecording);
     nativeCommand('ready');
     return () => {
       window.removeEventListener('focus-native-status', receive);
       window.removeEventListener('focus-native-ai', receiveAI);
+      window.removeEventListener('focus-native-recording', receiveRecording);
     };
   }, []);
   useEffect(() => {
-    window.addEventListener('focus-native-pause', onPause);
-    return () => window.removeEventListener('focus-native-pause', onPause);
+    const receive = (event: Event) => {
+      const detail = (event as CustomEvent<{ at?: number; sessionId?: string }>).detail;
+      onPause(Number.isFinite(detail?.at) ? detail.at : undefined, detail?.sessionId);
+    };
+    window.addEventListener('focus-native-pause', receive);
+    return () => window.removeEventListener('focus-native-pause', receive);
   }, [onPause]);
   useEffect(() => {
     if (!isNative()) return;
     nativeCommand('sync', { taskTitle, semanticEnabled: aiEnabled, schedule: {
       sessionId: session?.id ?? null,
+      taskId: session?.taskId ?? null,
       running: session?.startedAt != null && !session.done,
       startedAt: session?.startedAt == null ? null : session.startedAt / 1000,
       elapsed: session?.elapsed ?? 0,
@@ -73,5 +88,5 @@ export function useNativeMonitoring(session: Session | null, onPause: () => void
     setAIEnabled(value);
     try { localStorage.setItem('focus-on.ai', value ? 'on' : 'off'); } catch { /* still works this session */ }
   };
-  return { native: isNative(), enabled, setEnabled: changeEnabled, status, aiEnabled, setAIEnabled: changeAIEnabled, aiStatus };
+  return { native: isNative(), enabled, setEnabled: changeEnabled, status, recording, aiEnabled, setAIEnabled: changeAIEnabled, aiStatus };
 }

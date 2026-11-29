@@ -1,13 +1,13 @@
-import { clampMinutes, dayKey, elapsedAt, focusSecondsAt, sessionView } from './session';
+import { clampMinutes, dayKey, elapsedAt, focusSecondsAt, makePlan, sessionView } from './session';
 import type { Session } from './session';
 
-export type FocusSpan = { at: number; seconds: number; session: string };
+export type FocusSpan = { at: number; seconds: number; session: string; phaseIndex?: number };
 export type Task = { id: string; title: string; focusSeconds: number; distractions: number; spans: FocusSpan[] };
 export type HistoryTask = Task & { completedAt: number };
 type TrackedSession = Session & { id: string; taskId: string | null; creditedFocusSeconds: number; distractionIDs: string[] };
 export type State = {
   minutes: number; tasks: Task[]; history: HistoryTask[]; session: TrackedSession | null;
-  stats: { day: string; count: number }; sound: boolean;
+  stats: { day: string; count: number }; sound: boolean; freeSpans: FocusSpan[];
 };
 export type Action =
   | { type: 'duration'; minutes: number }
@@ -20,7 +20,7 @@ export type Action =
   | { type: 'sound'; enabled: boolean };
 
 export const STORAGE = 'focus-on.v1';
-export const initialState = (): State => ({ minutes: 25, tasks: [], history: [], session: null, stats: { day: dayKey(), count: 0 }, sound: false });
+export const initialState = (): State => ({ minutes: 25, tasks: [], history: [], freeSpans: [], session: null, stats: { day: dayKey(), count: 0 }, sound: false });
 export const createID = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
 const nonnegative = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
 
@@ -29,12 +29,15 @@ export function restoreState(saved: unknown): State {
   if (!saved || typeof saved !== 'object') return initial;
   const data = saved as Record<string, any>;
   if (!Number.isFinite(data.minutes) || !Array.isArray(data.tasks)) return initial;
+  function restoreSpans(value: unknown): FocusSpan[] {
+    return (Array.isArray(value) ? value : []).flatMap((span: any) =>
+      Number.isFinite(span?.at) && span.at > 0 && span.at <= 8.64e15 && Number.isFinite(span?.seconds) && span.seconds > 0 && typeof span?.session === 'string'
+        ? [{ at: span.at, seconds: span.seconds, session: span.session,
+            ...(Number.isInteger(span.phaseIndex) && span.phaseIndex >= 0 ? { phaseIndex: span.phaseIndex } : {}) }] : []);
+  }
   function task(value: any): Task | null {
     if (typeof value?.id !== 'string' || typeof value?.title !== 'string' || !value.title.trim()) return null;
-    const spans: FocusSpan[] = (Array.isArray(value.spans) ? value.spans : []).flatMap((span: any) =>
-      Number.isFinite(span?.at) && span.at > 0 && span.at <= 8.64e15 && Number.isFinite(span?.seconds) && span.seconds > 0 && typeof span?.session === 'string'
-        ? [{ at: span.at, seconds: span.seconds, session: span.session }] : []);
-    return { id: value.id, title: value.title.slice(0, 160), focusSeconds: nonnegative(value.focusSeconds), distractions: Math.floor(nonnegative(value.distractions)), spans };
+    return { id: value.id, title: value.title.slice(0, 160), focusSeconds: nonnegative(value.focusSeconds), distractions: Math.floor(nonnegative(value.distractions)), spans: restoreSpans(value.spans) };
   }
   const tasks = data.tasks.map(task).filter((t: Task | null): t is Task => t !== null);
   const history: HistoryTask[] = (Array.isArray(data.history) ? data.history : []).flatMap((value: any) => {
@@ -53,13 +56,46 @@ export function restoreState(saved: unknown): State {
       distractionIDs: Array.isArray(s.distractionIDs) ? s.distractionIDs.filter((id: unknown) => typeof id === 'string') : [],
     };
   }
-  return { ...initial, minutes: clampMinutes(data.minutes), tasks, history, session, sound: data.sound === true,
+  return { ...initial, minutes: clampMinutes(data.minutes), tasks, history, freeSpans: restoreSpans(data.freeSpans), session, sound: data.sound === true,
     stats: typeof data.stats?.day === 'string' && Number.isInteger(data.stats.count) && data.stats.count >= 0 ? data.stats : initial.stats };
 }
 
 export function loadState(): State {
-  try { return restoreState(JSON.parse(localStorage.getItem(STORAGE) || 'null')); }
+  try {
+    const state = restoreState(JSON.parse(localStorage.getItem(STORAGE) || 'null'));
+    const pause = window.__FOCUS_NATIVE__ && window.__FOCUS_NATIVE_PAUSE__;
+    return pause && Number.isFinite(pause.at) && typeof pause.sessionId === 'string'
+      ? reducer(state, { type: 'pause', now: pause.at, sessionId: pause.sessionId }) : state;
+  }
   catch { return initialState(); }
+}
+
+// Reconstruct only the newly credited focus intervals on this run's wall clock.
+// A pause or a break creates a real gap that the calendar must not count.
+function creditSpans(existing: FocusSpan[], s: TrackedSession, focused: number, now: number): FocusSpan[] {
+  const origin = (s.startedAt ?? now) - s.elapsed * 1000;
+  const spans = [...existing];
+  let elapsed = 0, priorFocus = 0;
+  const plan = makePlan(s.minutes);
+  for (const [index, phase] of plan.entries()) {
+    if (phase.kind === 'focus') {
+      const from = Math.max(0, s.creditedFocusSeconds - priorFocus);
+      const to = Math.min(phase.seconds, focused - priorFocus);
+      if (to > from) {
+        const at = origin + (elapsed + from) * 1000;
+        const previous = spans.at(-1);
+        if (previous?.session === s.id && (previous.phaseIndex ?? 0) === index &&
+            Math.abs(previous.at + previous.seconds * 1000 - at) < 1) {
+          spans[spans.length - 1] = { ...previous, seconds: previous.seconds + to - from };
+        } else {
+          spans.push({ at, seconds: to - from, session: s.id, ...(plan.length > 1 ? { phaseIndex: index } : {}) });
+        }
+      }
+      priorFocus += phase.seconds;
+    }
+    elapsed += phase.seconds;
+  }
+  return spans;
 }
 
 /** Settle at lifecycle boundaries; ticks do not write to storage four times a second. */
@@ -71,17 +107,11 @@ function settle(state: State, now: number): State {
   const view = sessionView(s, state.minutes, now);
   const ended = !s.done && view.finished;
   const completedAt = s.startedAt === null ? now : s.startedAt + Math.max(0, view.total - s.elapsed) * 1000;
-  // Focus belongs to the task even when the task itself is not finished yet: log each span.
-  const credit = (task: Task): Task => {
-    const endAt = ended ? completedAt : now;
-    const last = task.spans[task.spans.length - 1];
-    const spans = last?.session === s.id
-      ? [...task.spans.slice(0, -1), { ...last, seconds: last.seconds + added }]
-      : [...task.spans, { at: endAt - added * 1000, seconds: added, session: s.id }];
-    return { ...task, focusSeconds: task.focusSeconds + added, spans };
-  };
+  const credit = (task: Task): Task => ({ ...task, focusSeconds: task.focusSeconds + added,
+    spans: creditSpans(task.spans, s, focused, now) });
   return { ...state,
     tasks: added > 0 ? state.tasks.map(task => task.id === s.taskId ? credit(task) : task) : state.tasks,
+    freeSpans: !s.taskId && added > 0 ? creditSpans(state.freeSpans, s, focused, now) : state.freeSpans,
     session: { ...s, creditedFocusSeconds: focused, ...(ended ? { elapsed: view.total, startedAt: null, done: true } : {}) },
     stats: ended ? { day: dayKey(completedAt), count: (state.stats.day === dayKey(completedAt) ? state.stats.count : 0) + 1 } : state.stats,
   };
@@ -93,9 +123,10 @@ export function reducer(state: State, action: Action): State {
     case 'add': {
       const task = { ...action.task, focusSeconds: 0, distractions: 0, spans: [] };
       // A task added to an anonymous timer only owns time from this point onward.
-      const session = state.session && !state.session.done && !state.session.taskId && !state.tasks.length
-        ? { ...state.session, taskId: task.id, creditedFocusSeconds: focusSecondsAt(state.session, action.now) } : state.session;
-      return { ...state, session, tasks: [...state.tasks, task] };
+      const attach = state.session && !state.session.done && !state.session.taskId && !state.tasks.length;
+      const next = attach ? settle(state, action.now) : state;
+      const session = attach && next.session && !next.session.done ? { ...next.session, taskId: task.id } : next.session;
+      return { ...next, session, tasks: [...next.tasks, task] };
     }
     case 'remove': return { ...state, tasks: state.tasks.filter(t => t.id !== action.id), session: state.session?.taskId === action.id ? null : state.session };
     case 'delete-history': return { ...state, history: state.history.filter(t => t.id !== action.id) };
@@ -122,6 +153,7 @@ export function reducer(state: State, action: Action): State {
     }
     case 'pause': {
       if (state.session?.startedAt == null) return state;
+      if (action.sessionId && (action.sessionId !== state.session.id || action.now < state.session.startedAt)) return state;
       const next = settle(state, action.now);
       const s = next.session!;
       return { ...next, session: { ...s, elapsed: elapsedAt(s, action.now), startedAt: null } };
@@ -137,7 +169,11 @@ export function reducer(state: State, action: Action): State {
       }
       return { ...next, session: { ...s, elapsed: elapsedAt(s, action.now), startedAt: s.startedAt === null ? action.now : null } };
     }
-    case 'tick': return state.session && !state.session.done && sessionView(state.session, state.minutes, action.now).finished ? settle(state, action.now) : state;
+    case 'tick': {
+      const s = state.session;
+      if (!s || s.done || s.startedAt === null || (action.sessionId && action.sessionId !== s.id)) return state;
+      return sessionView(s, state.minutes, action.now).finished ? settle(state, action.now) : state;
+    }
     case 'distraction': {
       const s = state.session;
       if (!s || s.done || s.startedAt === null || s.id !== action.sessionId || s.distractionIDs.includes(action.id) ||

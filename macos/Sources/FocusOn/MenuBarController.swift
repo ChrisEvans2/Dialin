@@ -93,8 +93,8 @@ final class MenuBarController: NSObject {
     }
 
     func refresh(at now: Double = Date().timeIntervalSince1970) {
-        let state = MenuBarSnapshot.make(schedule: schedule, taskTitle: taskTitle, at: now)
-        let text = Self.summary(schedule: schedule, taskTitle: taskTitle, at: now)
+        let state = Self.displaySnapshot(schedule: schedule, taskTitle: taskTitle, at: now)
+        let text = Self.summary(state, configured: schedule != nil)
         item.button?.setAccessibilityLabel("Focus On，\(text)")
         item.button?.setAccessibilityHelp("悬停控制计时；点击显示专注窗口")
         hoverWindow.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -102,7 +102,7 @@ final class MenuBarController: NSObject {
         if actionFailed { panel.statusLabel.stringValue = "未响应，请重试" }
     }
 
-    var snapshot: MenuBarSnapshot { MenuBarSnapshot.make(schedule: schedule, taskTitle: taskTitle, at: Date().timeIntervalSince1970) }
+    var snapshot: MenuBarSnapshot { Self.displaySnapshot(schedule: schedule, taskTitle: taskTitle, at: Date().timeIntervalSince1970) }
     var tooltipText: String { Self.summary(schedule: schedule, taskTitle: taskTitle, at: Date().timeIntervalSince1970) }
 
     var itemScreenRect: NSRect? {
@@ -180,21 +180,24 @@ final class MenuBarController: NSObject {
         onAction?(action)
     }
 
+    static func displaySnapshot(schedule: FocusSchedule?, taskTitle: String, at now: Double) -> MenuBarSnapshot {
+        let valid = schedule?.isValid == true ? schedule : nil
+        let state = MenuBarSnapshot.make(schedule: valid, taskTitle: taskTitle, at: now)
+        guard let valid, state.finished else { return state }
+        // Present the dial's ready state even if a hidden WebKit hasn't acknowledged the deadline yet.
+        let ready = FocusSchedule(running: false, startedAt: nil, elapsed: 0,
+                                  phases: valid.phases, monitoring: valid.monitoring)
+        return MenuBarSnapshot.make(schedule: ready, taskTitle: taskTitle, at: now)
+    }
+
     static func summary(schedule: FocusSchedule?, taskTitle: String, at now: Double) -> String {
-        let task = taskTitle.isEmpty ? "未设置任务" : taskTitle
-        guard let schedule, schedule.isValid else { return "Focus On · 尚未开始\n\(task)" }
-        var elapsed = schedule.elapsed
-        if schedule.running, let startedAt = schedule.startedAt { elapsed += max(0, now - startedAt) }
-        for phase in schedule.phases {
-            if elapsed < phase.seconds {
-                let remaining = Int(ceil(phase.seconds - elapsed))
-                let time = String(format: "%02d:%02d", remaining / 60, remaining % 60)
-                let state = schedule.sessionId == nil ? "尚未开始" : schedule.running ? (phase.kind == "break" ? "休息中" : "专注中") : "已暂停"
-                return "\(state) · 剩余 \(time)\n\(task)"
-            }
-            elapsed -= phase.seconds
-        }
-        return "本次专注已完成 · 00:00\n\(task)"
+        summary(displaySnapshot(schedule: schedule, taskTitle: taskTitle, at: now), configured: schedule?.isValid == true)
+    }
+
+    private static func summary(_ state: MenuBarSnapshot, configured: Bool) -> String {
+        guard configured else { return "Focus On · 尚未开始\n\(state.title)" }
+        let status = state.hasSession ? state.status : "尚未开始"
+        return "\(status) · 剩余 \(state.time)\n\(state.title)"
     }
 
     deinit {
