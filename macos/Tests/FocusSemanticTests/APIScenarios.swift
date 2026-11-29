@@ -66,8 +66,7 @@ enum APIScenarios {
             try require((body["thinking"] as? [String: String])?["type"] == "disabled", "Realtime inference enables long thinking")
             try require((body["response_format"] as? [String: String])?["type"] == "json_object", "JSON output mode was not requested")
             try require(body["stream"] as? Bool == false, "Streaming mode changed the parsing contract")
-            let messages = body["messages"] as! [[String: Any]]
-            let blocks = messages[1]["content"] as! [[String: Any]]
+            let blocks = try userMessageContent(in: body)
             let images = blocks.filter { $0["type"] as? String == "image_url" }
             try require(images.count == 2, "The camera packet lost an image")
             for image in images {

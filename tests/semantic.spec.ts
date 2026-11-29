@@ -37,19 +37,40 @@ test('AI camera analysis starts off and requires an explicit persisted choice', 
   await expect(page.getByRole('switch', { name: 'AI 摄像头识别', exact: true })).toBeChecked();
 });
 
-test('disabling camera monitoring gates AI without losing its saved preference', async ({ page }) => {
+test('local and AI monitoring flags remain independent through every switch combination and reload', async ({ page }) => {
   await nativeFixture(page);
   await page.getByRole('button', { name: '设置', exact: true }).click();
   const ai = page.getByRole('switch', { name: 'AI 摄像头识别', exact: true });
+  const local = page.getByRole('switch', { name: '摄像头专注提醒', exact: true });
   await ai.check();
-  await page.getByRole('switch', { name: '摄像头专注提醒', exact: true }).uncheck();
-  await expect(ai).toBeDisabled();
-  await expect.poll(async () => (await lastSync(page))?.semanticEnabled).toBe(false);
+  await expect.poll(async () => (await lastSync(page))?.semanticEnabled).toBe(true);
+  expect((await lastSync(page))?.schedule?.monitoring).toBe(true);
+  await local.uncheck();
+  await expect(ai).toBeEnabled();
+  await expect(ai).toBeChecked();
+  await expect.poll(async () => (await lastSync(page))?.semanticEnabled).toBe(true);
   expect((await lastSync(page))?.schedule?.monitoring).toBe(false);
   expect(await page.evaluate(() => localStorage.getItem('focus-on.ai'))).toBe('on');
-  await page.getByRole('switch', { name: '摄像头专注提醒', exact: true }).check();
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('focus-native-status', { detail: { code: 'ai', message: 'AI 识别中 · 本地监测已关闭' } }));
+    window.dispatchEvent(new CustomEvent('focus-native-ai', { detail: { message: 'AI 推断：可能专注 · 中等把握' } }));
+  });
+  await expect(page.locator('.ai-status')).toHaveText('AI 推断：可能专注 · 中等把握');
+  await expect(page.getByRole('button', { name: '重新读取 AI 配置', exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await expect(local).not.toBeChecked();
+  await expect(ai).toBeChecked();
+  expect((await lastSync(page))?.schedule?.monitoring).toBe(false);
+  expect((await lastSync(page))?.semanticEnabled).toBe(true);
+  await ai.uncheck();
+  await expect.poll(async () => (await lastSync(page))?.semanticEnabled).toBe(false);
+  expect((await lastSync(page))?.schedule?.monitoring).toBe(false);
+  await local.check();
   await expect(ai).toBeEnabled();
-  await expect.poll(async () => (await lastSync(page))?.semanticEnabled).toBe(true);
+  await expect(ai).not.toBeChecked();
+  await expect.poll(async () => (await lastSync(page))?.schedule?.monitoring).toBe(true);
+  expect((await lastSync(page))?.semanticEnabled).toBe(false);
 });
 
 test('semantic status and reload actions cross the bridge without exposing model payloads', async ({ page }) => {

@@ -63,7 +63,7 @@ public final class SemanticMonitor: @unchecked Sendable {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                let message = (error as? SemanticAPIError)?.errorDescription ?? "AI 暂不可用，继续本地监测"
+                let message = (error as? SemanticAPIError)?.errorDescription ?? "AI 暂不可用"
                 await MainActor.run { [weak self] in
                     self?.complete(result: .failure(message), token: token, capturedAt: newest.capturedAt, started: started, frameCount: frames.count)
                 }

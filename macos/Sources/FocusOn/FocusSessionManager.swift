@@ -4,6 +4,8 @@ import AVFoundation
 import FocusCore
 
 final class FocusSessionManager {
+    private enum CaptureState { case stopped, authorizing, capturing }
+
     let camera: CameraCapturing
     let engine = AttentionEngine()
     let reminder = ReminderController()
@@ -20,7 +22,7 @@ final class FocusSessionManager {
     private var taskTitle = ""
     private var lastFace: FaceState?
     private var localState: AttentionState = .unknown
-    private var configurationMessage = "未找到 config.yaml，当前使用本地监测"
+    private var configurationMessage = "未找到 config.yaml，请配置 AI 接口"
     private var lastAssessment: SemanticObservation?
     private var lastAssessmentAt: Double?
     private var localEpisode = 0
@@ -31,7 +33,7 @@ final class FocusSessionManager {
     private(set) var schedule: FocusSchedule?
     private(set) var status = "idle"
     private var timer: Timer?
-    private var monitoring = false
+    private var captureState = CaptureState.stopped
     private var failed = false
     private var terminated = false
     private var awaitingPauseAcknowledgement = false
@@ -40,9 +42,22 @@ final class FocusSessionManager {
     private let epochTime: () -> Double
     private let uptime: () -> Double
     private var generation = 0
-    private var lastSample = 0.0
+    private var localGeneration = 0
+    private var semanticGeneration = 0
+    private var lastCaptureAt = 0.0
+    private var lastLocalSampleAt: Double?
+    private var lastAIFrameAt: Double?
+    private let frameGapTolerance = 1.2
     private var startedMonitoring = 0.0
     private var lastMessage = ""
+
+    private var localEnabled: Bool { schedule?.monitoring == true }
+
+    private var semanticUnavailable: String? {
+        if semantic == nil { return configurationMessage }
+        if !(camera is CameraFrameProviding) { return "当前摄像头来源不提供 AI 画面" }
+        return nil
+    }
 
     init(camera: CameraCapturing = CameraMonitor(includeEyes: true),
          authorization: @escaping () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .video) },
@@ -61,10 +76,13 @@ final class FocusSessionManager {
     }
 
     func configureSemantic(_ monitor: SemanticMonitor?, message: String = "AI 接口已配置") {
-        semantic?.stop(); semantic = monitor; configurationMessage = message
-        semanticAttention.reset(); lastAssessment = nil; lastAssessmentAt = nil
-        if monitoring && semanticRequested { beginSemantic(token: generation) }
-        else { publishSemantic(semanticRequested ? message : "AI 识别未启用") }
+        stopSemanticCapture()
+        semantic = monitor; configurationMessage = message
+        if captureState == .capturing && shouldCapture(at: epochTime()) {
+            startSemanticCapture()
+            renderAttention(at: uptime())
+        }
+        tick()
     }
 
     func synchronize(_ schedule: FocusSchedule, semanticEnabled: Bool = false, taskTitle: String = "") {
@@ -75,21 +93,28 @@ final class FocusSessionManager {
             guard !schedule.running else { return }
             awaitingPauseAcknowledgement = false
         }
-        if self.schedule?.sessionId != schedule.sessionId || semanticRequested != semanticEnabled || self.taskTitle != taskTitle { stopMonitoring() }
+        let localChanged = localEnabled != schedule.monitoring
+        let semanticChanged = semanticRequested != semanticEnabled
+        if self.schedule?.sessionId != schedule.sessionId || self.taskTitle != taskTitle { stopMonitoring() }
         semanticRequested = semanticEnabled; self.taskTitle = taskTitle
         self.schedule = schedule
-        if !schedule.running || !schedule.monitoring { failed = false }
+        if !schedule.running || localChanged || semanticChanged { failed = false }
+        if captureState == .capturing && shouldCapture(at: epochTime()) {
+            if localChanged { configureLocalCapture() }
+            if semanticChanged {
+                stopSemanticCapture()
+                startSemanticCapture()
+            }
+            if localChanged || semanticChanged { renderAttention(at: uptime()) }
+        }
         tick()
     }
     func retry() { guard !terminated else { return }; failed = false; stopMonitoring(); tick() }
     func recalibrate() {
-        guard !terminated else { return }
-        guard monitoring else { retry(); return }
-        engine.reset(); reminder.hide(immediate: true)
-        semanticAttention.reset(); semantic?.stop(); lastAssessment = nil; lastAssessmentAt = nil
-        if semanticRequested { beginSemantic(token: generation) }
-        startedMonitoring = uptime()
-        publish("calibrating", "正在重新适应坐姿，继续正常使用即可")
+        guard !terminated, localEnabled else { return }
+        guard captureState == .capturing else { return }
+        configureLocalCapture()
+        renderAttention(at: uptime())
     }
     func stop() {
         awaitingPauseAcknowledgement = awaitingPauseAcknowledgement || schedule?.running == true
@@ -105,27 +130,46 @@ final class FocusSessionManager {
         guard !terminated else { return }
         let now = epochTime()
         updatePhaseReminder(at: now)
-        guard let schedule, schedule.shouldMonitor(at: now) else {
+        guard shouldCapture(at: now) else {
             stopMonitoring()
             if schedule?.phase(at: now) == "break" { publish("idle", "休息中 · 摄像头已关闭") }
             else { publish("idle", "摄像头已关闭") }
             return
         }
-        if !monitoring && !failed { startMonitoring() }
-        guard monitoring, status != "permission" else { return }
-        let uptime = uptime()
-        semanticAttention.expire(at: uptime)
-        if uptime - lastSample <= 1.2 { semantic?.tick() }
-        if uptime - lastSample > 1.2 {
-            engine.update(.unavailable, at: uptime)
-            semantic?.stop(); semanticAttention.invalidate(); lastFace = nil
+        if captureState == .stopped && !failed { startMonitoring() }
+        guard captureState == .capturing else { return }
+        let time = uptime()
+        if time - lastCaptureAt > 8 {
+            fail("摄像头未提供画面，请检查连接后重试")
+            return
+        }
+        if time - lastCaptureAt > frameGapTolerance {
+            invalidateLocalSample(at: time)
+            suspendSemanticForMissingFrames()
             reminder.hide(immediate: true)
             updateDiagnostics("暂无新画面，连续判断已重置；计时继续。")
             publish("unknown", "等待摄像头画面，计时继续")
+            return
         }
-        if uptime - lastSample > 8 {
-            fail("摄像头未提供画面，请检查连接后重试")
+        var evidenceChanged = false
+        if let lastLocalSampleAt, time - lastLocalSampleAt > frameGapTolerance {
+            invalidateLocalSample(at: time)
+            evidenceChanged = true
         }
+        if semantic?.active == true, let lastAIFrameAt, time - lastAIFrameAt > frameGapTolerance {
+            suspendSemanticForMissingFrames()
+            evidenceChanged = true
+        }
+        if evidenceChanged { renderAttention(at: time) }
+        semantic?.tick()
+    }
+
+    private func shouldCapture(at time: Double) -> Bool {
+        schedule?.phase(at: time) == "focus" && (localEnabled || (semanticRequested && semanticUnavailable == nil))
+    }
+
+    private func isCurrentCapture(_ token: Int) -> Bool {
+        captureState == .capturing && generation == token && shouldCapture(at: epochTime())
     }
 
     private func updatePhaseReminder(at now: Double) {
@@ -147,16 +191,15 @@ final class FocusSessionManager {
     }
 
     private func startMonitoring() {
-        monitoring = true; generation += 1
+        captureState = .authorizing; generation += 1
         let token = generation
-        engine.reset(); startedMonitoring = uptime(); lastSample = startedMonitoring
         switch authorization() {
         case .authorized: beginCapture(token: token)
         case .notDetermined:
             publish("permission", semanticRequested ? "请允许摄像头；AI 模式会发送抽样画面至配置的接口" : "请允许使用摄像头；画面只在本机处理")
             requestAccess { [weak self] granted in
                 DispatchQueue.main.async {
-                    guard let self, self.monitoring, self.generation == token else { return }
+                    guard let self, self.captureState == .authorizing, self.generation == token else { return }
                     if granted { self.beginCapture(token: token) }
                     else { self.fail("未获摄像头权限，仍可继续计时", code: "denied") }
                 }
@@ -166,56 +209,67 @@ final class FocusSessionManager {
     }
 
     private func beginCapture(token: Int) {
-        guard schedule?.shouldMonitor(at: epochTime()) == true else { stopMonitoring(); return }
-        lastSample = uptime()
-        publish("calibrating", "正在自动适应坐姿，计时正常进行")
-        if semanticRequested { beginSemantic(token: token) }
-        (camera as? CameraFrameProviding)?.setFrameHandler(semanticRequested && semantic != nil ? { [weak self] frame in
+        guard shouldCapture(at: epochTime()) else { stopMonitoring(); return }
+        captureState = .capturing
+        lastCaptureAt = uptime()
+        configureLocalCapture()
+        startSemanticCapture()
+        renderAttention(at: uptime())
+        camera.start(onFailure: { [weak self] message in
             DispatchQueue.main.async {
-                guard let self, self.monitoring, self.generation == token, self.semanticRequested,
-                      self.schedule?.shouldMonitor(at: self.epochTime()) == true else { return }
-                self.semantic?.offer(frame)
-            }
-        } : nil)
-        camera.start(onSample: { [weak self] sample, time in
-            DispatchQueue.main.async {
-                guard let self, self.monitoring, self.generation == token else { return }
-                // A queued result cannot re-show the pet after the phase has ended.
-                guard self.schedule?.shouldMonitor(at: self.epochTime()) == true else { self.tick(); return }
-                self.lastSample = time
-                self.consume(sample, at: time)
-            }
-        }, onFailure: { [weak self] message in
-            DispatchQueue.main.async {
-                guard let self, self.monitoring, self.generation == token else { return }
+                guard let self, self.isCurrentCapture(token) else { return }
                 self.fail(message)
             }
         })
     }
 
+    private func configureLocalCapture() {
+        localGeneration += 1
+        engine.reset()
+        lastFace = nil; lastLocalSampleAt = nil
+        localState = localEnabled ? .calibrating : .unknown
+        startedMonitoring = uptime()
+        guard localEnabled else { camera.setSampleHandler(nil); return }
+
+        let token = generation, route = localGeneration
+        camera.setSampleHandler { [weak self] sample, time in
+            DispatchQueue.main.async {
+                guard let self, self.isCurrentCapture(token), self.localGeneration == route else { return }
+                self.lastCaptureAt = max(self.lastCaptureAt, time)
+                self.consume(sample, at: time)
+            }
+        }
+    }
+
+    private func invalidateLocalSample(at time: Double) {
+        guard lastLocalSampleAt != nil else { return }
+        localState = engine.update(.unavailable, at: time)
+        lastFace = nil; lastLocalSampleAt = nil
+    }
+
     /// Also used by the native integration smoke test; production samples only come from Vision.
     func consume(_ sample: FaceState, at time: Double) {
         let wasLocalAlerting = engine.alertVisible
-        localState = engine.update(sample, at: time); lastFace = sample
+        localState = engine.update(sample, at: time); lastFace = sample; lastLocalSampleAt = time
         if engine.alertVisible && !wasLocalAlerting { localEpisode += 1 }
-        if !sample.valid {
-            semanticAttention.invalidate(); semantic?.stop()
-        } else if semanticRequested, semantic?.active == false { beginSemantic(token: generation) }
         renderAttention(at: time)
     }
 
-    private func beginSemantic(token: Int) {
-        guard semanticRequested, let semantic else { publishSemantic(configurationMessage); return }
-        guard camera is CameraFrameProviding else { publishSemantic("当前摄像头来源不提供 AI 画面"); return }
+    private func startSemanticCapture() {
+        guard semanticRequested, let semantic, let source = camera as? CameraFrameProviding else {
+            publishInactiveSemantic()
+            return
+        }
+        let token = generation, route = semanticGeneration
         semantic.onUpdate = { [weak self] update in
-            guard let self, self.monitoring, self.generation == token, self.semanticRequested,
-                  self.schedule?.shouldMonitor(at: self.epochTime()) == true else { return }
+            guard let self, self.isCurrentCapture(token), self.semanticGeneration == route,
+                  self.semantic?.active == true else { return }
             switch update {
             case .requesting(let count): self.publishSemantic("AI 正在分析最近 \(count) 帧")
             case .failure(let message):
                 self.semanticAttention.invalidate(); self.publishSemantic(message)
             case .observation(let observation, let capturedAt, let latency):
-                guard self.uptime() - self.lastSample <= 1.2, self.lastFace?.valid == true else { return }
+                guard let lastFrame = self.lastAIFrameAt, self.uptime() - lastFrame <= self.frameGapTolerance else { return }
                 self.lastAssessment = observation; self.lastAssessmentAt = capturedAt
                 let wasSemanticAlerting = self.semanticAttention.alertVisible
                 self.semanticAttention.update(observation, capturedAt: capturedAt, now: self.uptime())
@@ -246,59 +300,103 @@ final class FocusSessionManager {
             }
             self.renderAttention(at: self.uptime())
         }
+        source.setFrameHandler { [weak self, weak semantic] frame in
+            DispatchQueue.main.async {
+                guard let self, let semantic, self.isCurrentCapture(token), self.semanticGeneration == route else { return }
+                self.lastCaptureAt = max(self.lastCaptureAt, frame.capturedAt)
+                self.lastAIFrameAt = frame.capturedAt
+                if !semantic.active { self.resumeSemantic(semantic) }
+                semantic.offer(frame)
+                if !self.localEnabled { self.renderAttention(at: self.uptime()) }
+            }
+        }
+        lastAIFrameAt = uptime()
+        resumeSemantic(semantic)
+    }
+
+    private func resumeSemantic(_ semantic: SemanticMonitor) {
         semantic.start(taskTitle: taskTitle)
         publishSemantic("AI 采样已开启，等待至少两帧")
     }
 
+    private func suspendSemanticForMissingFrames() {
+        guard semantic?.active == true else { return }
+        semantic?.stop()
+        semanticAttention.invalidate()
+        publishSemantic("AI 等待新的摄像头画面")
+    }
+
+    private func stopSemanticCapture() {
+        semanticGeneration += 1
+        semantic?.stop(); semantic?.onUpdate = nil
+        (camera as? CameraFrameProviding)?.setFrameHandler(nil)
+        semanticAttention.reset(); lastAssessment = nil; lastAssessmentAt = nil; lastAIFrameAt = nil
+    }
+
+    private func publishInactiveSemantic() {
+        if semanticRequested { publishSemantic(semanticUnavailable ?? "AI 将在专注时开始识别") }
+        else { publishSemantic("AI 识别未启用") }
+    }
+
     private func renderAttention(at time: Double) {
-        guard let sample = lastFace else { return }
+        let sample = lastFace
         semanticAttention.expire(at: time)
         let wasAlerting = reminder.visible
-        let taskAligned = sample.faceDetected && semanticAttention.suppressesPoseReminder(at: time)
-        let semanticAlert = sample.valid && semanticAttention.alertVisible
+        let taskAligned = sample?.valid == true && sample?.faceDetected == true && semanticAttention.suppressesPoseReminder(at: time)
+        let semanticAlert = semanticAttention.alertVisible
         let semanticSuspected = semanticAttention.latest?.attention == .distracted && semanticAttention.distractionElapsed > 0
-        let shouldAlert = semanticAlert || (engine.alertVisible && !taskAligned)
+        let localVisible = engine.alertVisible && !taskAligned
+        let shouldAlert = semanticAlert || localVisible
         let state: AttentionState = semanticAlert ? .distracted : taskAligned ? .focused :
             semanticSuspected && !engine.alertVisible ? .suspected : localState
         if shouldAlert && !reminder.visible { reminder.show() }
         else if !shouldAlert && reminder.visible { reminder.hide(immediate: state == .unknown || taskAligned) }
         // A task-aligned inference may hide/re-show one local episode. Count its evidence identity,
         // rather than counting every visibility transition. Overlapping sources share a reminder.
-        let localVisible = engine.alertVisible && !taskAligned
         let newEpisode = (localVisible && localEpisode != countedLocalEpisode) ||
             (semanticAlert && semanticEpisode != countedSemanticEpisode)
         if localVisible { countedLocalEpisode = localEpisode }
         if semanticAlert { countedSemanticEpisode = semanticEpisode }
-        if shouldAlert && !wasAlerting && newEpisode, let schedule, let sessionId = schedule.sessionId,
-           schedule.shouldMonitor(at: epochTime()) {
+        if shouldAlert && !wasAlerting && newEpisode, let sessionId = schedule?.sessionId,
+           shouldCapture(at: epochTime()) {
             onDistraction?(UUID().uuidString, sessionId, epochTime() * 1000)
+        }
+        if !localEnabled && sample == nil && state == .unknown {
+            let message = "AI 摄像头识别中"
+            publish("ai", message)
+            updateDiagnostics(message)
+            return
         }
         let message: String
         switch state {
         case .calibrating:
             message = time - startedMonitoring > 15 ? "仍在等待稳定画面，计时正常进行；可检查光线和摄像头位置" : "正在自动适应坐姿，计时正常进行"
         case .focused: message = taskAligned ? "AI 推断当前行为与任务一致，暂缓头部与视线提醒" : engine.gaze.calibrated && engine.gaze.direction != .unavailable ? "头部与视线监测中" : "头部监测中 · 眼部信号不足"
-        case .suspected: message = semanticSuspected ? "AI 推断可能分神，正在确认持续状态" : sample.faceDetected ? "正在确认持续偏离" : "暂未看到你，正在确认"
+        case .suspected: message = semanticSuspected ? "AI 推断可能分神，正在确认持续状态" : sample?.faceDetected == true ? "正在确认持续偏离" : "暂未看到你，正在确认"
         case .distracted: message = semanticAlert ? "AI 推断持续分神，回到当前任务后提醒会收起" : "看回工作屏幕，宠物会自动离开"
         case .away: message = "暂时没看到你，回来后提醒会自动消失"
         case .returning: message = "欢迎回来"
-        case .unknown: message = sample.issue?.rawValue ?? "信号暂不可靠，已暂停提醒"
+        case .unknown: message = sample?.issue?.rawValue ?? "信号暂不可靠，已暂停提醒"
         }
         publish(state.rawValue, message)
-        updateDiagnostics(engine.diagnosticText(for: sample))
+        updateDiagnostics(sample.map { engine.diagnosticText(for: $0) } ?? message)
     }
 
     private func fail(_ message: String, code: String = "unavailable") {
         stopMonitoring(); failed = true; publish(code, message)
     }
     private func stopMonitoring() {
-        if monitoring || semantic?.active == true {
-            semantic?.stop(); (camera as? CameraFrameProviding)?.setFrameHandler(nil)
+        if captureState != .stopped {
+            let wasCapturing = captureState == .capturing
+            captureState = .stopped
+            generation += 1
+            stopSemanticCapture()
+            engine.reset()
+            if wasCapturing { camera.stop() }
         }
-        semanticAttention.reset(); lastFace = nil; lastAssessment = nil; lastAssessmentAt = nil
+        localState = .unknown; lastFace = nil; lastLocalSampleAt = nil
         localEpisode = 0; semanticEpisode = 0; countedLocalEpisode = -1; countedSemanticEpisode = -1
-        publishSemantic(semanticRequested ? "AI 采样已停止" : "AI 识别未启用")
-        if monitoring { monitoring = false; generation += 1; camera.stop(); engine.reset() }
+        publishInactiveSemantic()
         if reminder.visible || !reminder.panels.isEmpty { reminder.hide(immediate: true) }
     }
     private func publish(_ code: String, _ message: String) {

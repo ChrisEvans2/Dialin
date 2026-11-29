@@ -98,9 +98,17 @@ public final class VisionAnalyzer {
 }
 
 public protocol CameraCapturing: AnyObject {
-    func start(onSample: @escaping (FaceState, Double) -> Void, onFailure: @escaping (String) -> Void)
+    func setSampleHandler(_ handler: ((FaceState, Double) -> Void)?)
+    func start(onFailure: @escaping (String) -> Void)
     func stop()
     func stop(completion: @escaping () -> Void)
+}
+
+public extension CameraCapturing {
+    func start(onSample: @escaping (FaceState, Double) -> Void, onFailure: @escaping (String) -> Void) {
+        setSampleHandler(onSample)
+        start(onFailure: onFailure)
+    }
 }
 
 public protocol CameraFrameProviding: CameraCapturing {
@@ -111,14 +119,13 @@ public protocol CameraFrameProviding: CameraCapturing {
 public final class CameraMonitor: NSObject, CameraFrameProviding, AVCaptureVideoDataOutputSampleBufferDelegate {
     private let queue = DispatchQueue(label: "focus.camera.analysis", qos: .utility)
     private let session = AVCaptureSession()
-    private let analyzer: VisionAnalyzer
+    private lazy var analyzer = VisionAnalyzer(includeEyes: includeEyes)
     private let includeEyes: Bool
     private let onDebugFrame: ((CVPixelBuffer, VisionOverlay, FaceState, Double) -> Void)?
     public init(includeEyes: Bool = false,
                 onDebugFrame: ((CVPixelBuffer, VisionOverlay, FaceState, Double) -> Void)? = nil) {
         self.includeEyes = includeEyes
         self.onDebugFrame = onDebugFrame
-        analyzer = VisionAnalyzer(includeEyes: includeEyes)
         super.init()
     }
     private var onSample: ((FaceState, Double) -> Void)?
@@ -130,15 +137,18 @@ public final class CameraMonitor: NSObject, CameraFrameProviding, AVCaptureVideo
     private var lastImage = -Double.infinity
     private lazy var frameEncoder = CameraFrameEncoder()
 
+    public func setSampleHandler(_ handler: ((FaceState, Double) -> Void)?) {
+        queue.async { [self] in onSample = handler; lastAnalysis = -.infinity }
+    }
+
     public func setFrameHandler(_ handler: ((CameraFrame) -> Void)?) {
         queue.async { [self] in frameHandler = handler; lastImage = -.infinity }
     }
 
-    public func start(onSample: @escaping (FaceState, Double) -> Void,
-               onFailure: @escaping (String) -> Void) {
+    public func start(onFailure: @escaping (String) -> Void) {
         queue.async { [self] in
             tearDown()
-            self.onSample = onSample; self.onFailure = onFailure
+            self.onFailure = onFailure
             lastAnalysis = -.infinity
             lastImage = -.infinity
             guard let device = AVCaptureDevice.default(for: .video) else {
@@ -178,28 +188,34 @@ public final class CameraMonitor: NSObject, CameraFrameProviding, AVCaptureVideo
                         self?.queue.async { [weak self] in
                             guard let self else { return }
                             let callback = self.onFailure
-                            self.tearDown()
+                            self.stopCapture()
                             callback?("摄像头被中断，请重试监测；计时继续")
                         }
                     })
                 }
                 session.startRunning()
-                if !session.isRunning { tearDown(); onFailure("摄像头启动失败，请重试监测；计时继续") }
-            } catch { tearDown(); onFailure("摄像头暂不可用，请检查连接与权限") }
+                if !session.isRunning { stopCapture(); onFailure("摄像头启动失败，请重试监测；计时继续") }
+            } catch { stopCapture(); onFailure("摄像头暂不可用，请检查连接与权限") }
         }
     }
 
-    public func stop() { queue.async { [self] in tearDown() } }
+    public func stop() { queue.async { [self] in stopCapture() } }
     public func stop(completion: @escaping () -> Void) {
         queue.async { [self] in
-            tearDown()
+            stopCapture()
             DispatchQueue.main.async(execute: completion)
         }
     }
 
+    private func stopCapture() {
+        onSample = nil
+        frameHandler = nil
+        tearDown()
+    }
+
     private func tearDown() {
         observers.forEach { NotificationCenter.default.removeObserver($0) }; observers.removeAll()
-        onSample = nil; onFailure = nil
+        onFailure = nil
         if session.isRunning { session.stopRunning() }
         session.beginConfiguration()
         session.inputs.forEach { session.removeInput($0) }
@@ -210,18 +226,26 @@ public final class CameraMonitor: NSObject, CameraFrameProviding, AVCaptureVideo
     public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastAnalysis >= 1.0 / 7.5, let onSample else { return }
-        lastAnalysis = now
+        let sampleHandler = now - lastAnalysis >= 1.0 / 7.5 ? onSample : nil
+        let imageHandler = now - lastImage >= 0.5 ? frameHandler : nil
+        guard sampleHandler != nil || imageHandler != nil else { return }
         autoreleasepool {
             guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-                onSample(.unavailable, now); return
+                if let sampleHandler {
+                    lastAnalysis = now
+                    sampleHandler(.unavailable, now)
+                }
+                return
             }
-            let sample = analyzer.analyze(buffer, orientation: orientation)
-            onSample(sample, now)
-            onDebugFrame?(buffer, analyzer.overlay, sample, now)
-            if sample.valid, let frameHandler, now - lastImage >= 0.5 {
+            if let sampleHandler {
+                lastAnalysis = now
+                let sample = analyzer.analyze(buffer, orientation: orientation)
+                sampleHandler(sample, now)
+                onDebugFrame?(buffer, analyzer.overlay, sample, now)
+            }
+            if let imageHandler {
                 lastImage = now
-                if let frame = frameEncoder.encode(buffer, at: now) { frameHandler(frame) }
+                if let frame = frameEncoder.encode(buffer, at: now) { imageHandler(frame) }
             }
         }
     }

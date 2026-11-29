@@ -14,9 +14,7 @@ enum ContextScenarios {
             let request = try DeepSeekVisionClient.makeRequest(configuration: configuration,
                 frames: [testFrame(20), testFrame(22)], taskTitle: "本轮核对手机验证码", context: context)
             let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
-            let messages = body["messages"] as! [[String: Any]]
-            try require(messages.count == 2, "A growing conversation history was serialized")
-            let blocks = messages[1]["content"] as! [[String: Any]]
+            let blocks = try userMessageContent(in: body)
             try require(blocks.filter { $0["type"] as? String == "image_url" }.count == 2, "Historical images were replayed")
             let payloadText = (blocks[0]["text"] as! String).components(separatedBy: "\n")[0]
             let payload = try JSONSerialization.jsonObject(with: Data(payloadText.utf8)) as! [String: Any]

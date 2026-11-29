@@ -12,6 +12,12 @@ import type { Theme } from './theme';
 import './styles.css';
 import { isNative, nativeCommand, useNativeDistractions, useNativeMonitoring } from './native';
 
+const monitorLabels: Record<string, string> = {
+  ai: 'AI 识别中', focused: '本地监测中', suspected: '正在确认偏离', idle: '摄像头已关闭',
+  calibrating: '自动适应中', denied: '监测未开启', unavailable: '监测未开启',
+  permission: '等待摄像头权限', unknown: '暂时无法判断',
+};
+
 function TaskQueue({ tasks, locked, dispatch }: { tasks: Task[]; locked: boolean; dispatch: React.Dispatch<Action> }) {
   const list = useRef<HTMLDivElement>(null);
   const [moreBelow, setMoreBelow] = useState(tasks.length > 4);
@@ -63,6 +69,9 @@ function App() {
   const monitor = useNativeMonitoring(state.session, () => {
     const time = Date.now(); setNow(time); dispatch({ type: 'pause', now: time });
   }, current?.title ?? '', state.minutes);
+  const monitoringEnabled = monitor.enabled || monitor.aiEnabled;
+  const monitoringMessage = monitoringEnabled ? monitor.status.message : '仅计时 · 摄像头已关闭';
+  const canRetryCamera = ['unavailable', 'unknown'].includes(monitor.status.code);
 
   useNativeDistractions(event => dispatch({ type: 'distraction', ...event }));
 
@@ -164,8 +173,8 @@ function App() {
       <header className="app-header">
         <div className="brand"><span className="brand-symbol"><span /></span><span className="brand-en">focus on</span></div>
         <div className="header-actions">
-          {monitor.native && <span className={`monitor-status monitor-${monitor.status.code}`} title={monitor.enabled ? monitor.status.message : '仅计时 · 摄像头已关闭'}>
-            <span className="monitor-dot" aria-hidden="true" />{!monitor.enabled ? '仅计时' : monitor.status.code === 'focused' ? '本地监测中' : monitor.status.code === 'suspected' ? '正在确认偏离' : monitor.status.code === 'idle' ? '摄像头已关闭' : monitor.status.code === 'calibrating' ? '自动适应中' : ['denied', 'unavailable'].includes(monitor.status.code) ? '监测未开启' : monitor.status.code === 'permission' ? '等待摄像头权限' : monitor.status.code === 'unknown' ? '暂时无法判断' : '看回屏幕就好'}
+          {monitor.native && <span className={`monitor-status monitor-${monitoringEnabled ? monitor.status.code : 'idle'}`} title={monitoringMessage}>
+            <span className="monitor-dot" aria-hidden="true" />{monitoringEnabled ? monitorLabels[monitor.status.code] ?? '专注提醒' : '仅计时'}
           </span>}
           {monitor.native && <button className="icon-button minimize-button" aria-label="最小化到菜单栏" title="最小化到菜单栏，计时继续" onClick={() => nativeCommand('minimizeToMenuBar')}><Minus size={22} /></button>}
         <button className="icon-button settings-button" aria-label="设置" onClick={() => dialog.current?.showModal()}><GearSix size={22} /></button></div>
@@ -225,17 +234,19 @@ function App() {
         <div className="settings-info"><span>总时长包含休息</span><p>满 35 分钟后自动分段，每段专注不超过 25 分钟，段间休息 5 分钟。休息结束后自动继续。</p></div>
         <div className="settings-info camera-settings">
           {monitor.native ? <>
-            <label className="setting-row"><span><strong>摄像头专注提醒</strong><small>持续偏离屏幕时，宠物轻轻提醒你。</small></span><input type="checkbox" role="switch" aria-label="摄像头专注提醒" checked={monitor.enabled} onChange={e => monitor.setEnabled(e.target.checked)} /></label>
-            <p role="status">{monitor.enabled ? monitor.status.message : '仅计时 · 摄像头已关闭'}</p>
-            {monitor.enabled && <div className="camera-actions">
-              {monitor.status.code === 'denied' ? <button onClick={() => nativeCommand('settings')}>打开摄像头权限设置</button> : <button disabled={!running || view.phase.kind === 'break'} onClick={() => nativeCommand(['unavailable', 'unknown'].includes(monitor.status.code) ? 'retry' : 'calibrate')}>{['unavailable', 'unknown'].includes(monitor.status.code) ? '重试监测' : '重新适应坐姿'}</button>}
-              {monitor.status.code === 'denied' && <button disabled={!running} onClick={() => nativeCommand('retry')}>已授权，重试</button>}
+            <label className="setting-row"><span><strong>摄像头专注提醒</strong><small>在本机识别头部和视线，持续偏离时提醒。</small></span><input type="checkbox" role="switch" aria-label="摄像头专注提醒" checked={monitor.enabled} onChange={e => monitor.setEnabled(e.target.checked)} /></label>
+            <label className="setting-row"><span><strong>AI 摄像头识别</strong><small>结合当前任务与连续画面，推断可能的专注或分神状态。</small></span><input type="checkbox" role="switch" aria-label="AI 摄像头识别" checked={monitor.aiEnabled} onChange={e => monitor.setAIEnabled(e.target.checked)} /></label>
+            <p role="status">{monitoringMessage}</p>
+            {monitoringEnabled && monitor.status.code === 'denied' ? <div className="camera-actions">
+              <button onClick={() => nativeCommand('settings')}>打开摄像头权限设置</button>
+              <button disabled={!running} onClick={() => nativeCommand('retry')}>已授权，重试</button>
+            </div> : monitoringEnabled && (monitor.enabled || canRetryCamera) && <div className="camera-actions">
+              <button disabled={!running || view.phase.kind === 'break'} onClick={() => nativeCommand(canRetryCamera ? 'retry' : 'calibrate')}>{canRetryCamera ? '重试监测' : '重新适应坐姿'}</button>
             </div>}
-            <label className="setting-row"><span><strong>AI 摄像头识别</strong><small>结合当前任务与连续画面，推断可能的专注或分神状态。</small></span><input type="checkbox" role="switch" aria-label="AI 摄像头识别" disabled={!monitor.enabled} checked={monitor.aiEnabled} onChange={e => monitor.setAIEnabled(e.target.checked)} /></label>
-            {monitor.aiEnabled && monitor.enabled && <><p className="ai-status">{monitor.aiStatus.split('\n')[0]}</p><div className="camera-actions"><button onClick={() => nativeCommand('retryAI')}>重新读取 AI 配置</button></div></>}
+            {monitor.aiEnabled && <><p className="ai-status">{monitor.aiStatus.split('\n')[0]}</p><div className="camera-actions"><button onClick={() => nativeCommand('retryAI')}>重新读取 AI 配置</button></div></>}
           </> : <><span>摄像头提醒需使用 macOS 应用</span><p>当前浏览器版可使用任务与计时功能。</p></>}
           {monitor.native && <div className="camera-actions"><button onClick={() => nativeCommand('monitorDiagnostics')}>监测诊断</button><button onClick={() => nativeCommand('eyeTest')}>眼动测试（实验）</button></div>}
-          {monitor.native && <p>开始后自动适应，无需逐点校准。调整屏幕或坐姿后若提醒不准，可面向工作屏幕，点“重新适应坐姿”。</p>}
+          {monitor.native && monitor.enabled && <p>开始后自动适应，无需逐点校准。调整屏幕或坐姿后若提醒不准，可面向工作屏幕，点“重新适应坐姿”。</p>}
           <p>本地模式只分析头部与近似视线。启用 AI 后，当前任务与抽样图片会发送到配置的接口，用于推断可能的分神；本机不录像、不保存图片。暂停、休息或结束后停止采集与请求。AI 只依据可见画面推断，可能误判或无法判断。</p>
         </div>
         <p className="settings-local">任务和计时进度自动保存在此设备。</p>

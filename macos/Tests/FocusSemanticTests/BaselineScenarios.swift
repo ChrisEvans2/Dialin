@@ -4,16 +4,15 @@ import FocusVision
 
 @MainActor
 enum BaselineScenarios {
-    private static func body(taskTitle: String) throws -> [String: Any] {
+    private static func body(taskTitle: String, frameCount: Int = 2) throws -> [String: Any] {
         let configuration = try SemanticConfiguration(apiKey: "unit-test-dummy", baseURL: "https://example.test")
         let request = try DeepSeekVisionClient.makeRequest(configuration: configuration,
-            frames: [testFrame(0), testFrame(2)], taskTitle: taskTitle)
+            frames: (0..<frameCount).map { testFrame(Double($0) * 2) }, taskTitle: taskTitle)
         return try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
     }
 
     private static func taskPayload(_ body: [String: Any]) throws -> [String: Any] {
-        let messages = body["messages"] as! [[String: Any]]
-        let blocks = messages[1]["content"] as! [[String: Any]]
+        let blocks = try userMessageContent(in: body)
         let text = (blocks[0]["text"] as! String).components(separatedBy: "\n")[0]
         return try JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
     }
@@ -32,22 +31,29 @@ enum BaselineScenarios {
             try require(payload["task_explicit"] as? Bool == true, "An explicit task was marked as a default")
             try require(payload["attention_baseline"] as? String == title, "The general baseline overrode the user's task")
         }
-        await SemanticChecks.check("Prompt examples include focused appearance and genuine uncertainty without inventing computer use") {
-            let request = try body(taskTitle: "")
-            let messages = request["messages"] as! [[String: Any]]
-            let prompt = messages[0]["content"] as! String
-            let expression = try NSRegularExpression(pattern: "\\{[^{}]*\\}")
-            let examples = expression.matches(in: prompt, range: NSRange(prompt.startIndex..., in: prompt)).compactMap { match -> SemanticObservation? in
-                guard let range = Range(match.range, in: prompt) else { return nil }
-                return try? JSONDecoder().decode(SemanticObservation.self, from: Data(prompt[range].utf8))
+        await SemanticChecks.check("The user message asks for judgement without a system prompt or worked behavior examples") {
+            for frameCount in [2, 4] {
+                let blocks = try userMessageContent(in: body(taskTitle: "", frameCount: frameCount))
+                let text = blocks[0]["text"] as! String
+                let question = text.components(separatedBy: "\n").dropFirst().joined(separator: "\n")
+                try require(question.contains("分神") && question.contains("？"), "The request lost the user's attention question")
+                try require(question.contains("JSON"), "The model was not told to return a structured result")
+                for field in ["attention", "confidence", "task_relation", "action", "person_present", "phone_visible", "evidence_frames", "reason", "attention_reason"] {
+                    try require(question.contains(field), "A required output field was omitted from the response contract")
+                }
+                let latest = try NSRegularExpression(pattern: "第\\s*\(frameCount)\\s*帧")
+                try require(latest.firstMatch(in: question, range: NSRange(question.startIndex..., in: question)) != nil,
+                            "The evidence contract points to a fixed or outdated last-frame number")
+                try require(blocks.filter { $0["type"] as? String == "image_url" }.count == frameCount, "The direct question lost its camera images")
+                try require(!question.contains("示例") && question.range(of: "example", options: .caseInsensitive) == nil,
+                            "Worked examples were reintroduced into the judgement question")
+                let objects = try NSRegularExpression(pattern: "\\{[^{}]*\\}")
+                let examples = objects.matches(in: question, range: NSRange(question.startIndex..., in: question)).compactMap { match -> SemanticObservation? in
+                    guard let range = Range(match.range, in: question) else { return nil }
+                    return try? JSONDecoder().decode(SemanticObservation.self, from: Data(question[range].utf8))
+                }
+                try require(examples.isEmpty, "The request supplies a prefilled behavior judgement")
             }
-            try require(examples.contains { $0.attention == .uncertain }, "The uncertainty example disappeared")
-            guard let focused = examples.first(where: { $0.attention == .focused }) else {
-                throw SemanticTestFailure(description: "The prompt still provides uncertainty as its only worked example")
-            }
-            try require(focused.action == .other && focused.confidence == .medium && focused.taskRelation == .related,
-                        "The appearance example invented definite screen activity or overstated confidence")
-            try require(focused.validated(frameCount: 2), "The worked focused example violates the response contract")
         }
         await SemanticChecks.check("Medium-confidence appearance can be decoded without relaxing distraction decisions") {
             let focused = taskObservation(action: .other, attention: .focused, relation: .related, confidence: .medium,

@@ -7,12 +7,17 @@ import FocusCore
 private final class ControlledCamera: CameraCapturing {
     var starts = 0
     var stops = 0
+    var sampleHandler: ((FaceState, Double) -> Void)?
     var samples: [(FaceState, Double) -> Void] = []
     var failures: [(String) -> Void] = []
-    func start(onSample: @escaping (FaceState, Double) -> Void, onFailure: @escaping (String) -> Void) {
-        starts += 1; samples.append(onSample); failures.append(onFailure)
+    func setSampleHandler(_ handler: ((FaceState, Double) -> Void)?) {
+        sampleHandler = handler
+        if let handler { samples.append(handler) }
     }
-    func stop() { stops += 1 }
+    func start(onFailure: @escaping (String) -> Void) {
+        starts += 1; failures.append(onFailure)
+    }
+    func stop() { stops += 1; sampleHandler = nil }
     func stop(completion: @escaping () -> Void) { stop(); completion() }
 }
 

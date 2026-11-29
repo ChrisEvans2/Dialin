@@ -26,6 +26,7 @@ extension AppDelegate {
                     return
                 }
                 if CommandLine.arguments.contains("--semantic-only") {
+                    try await checkCameraLifecycle(require: require)
                     try await checkSemanticCameraLifecycle(require: require)
                     try finish()
                     return

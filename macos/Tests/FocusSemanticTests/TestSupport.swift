@@ -4,6 +4,15 @@ struct SemanticTestFailure: Error, CustomStringConvertible {
     let description: String
 }
 
+func userMessageContent(in body: [String: Any]) throws -> [[String: Any]] {
+    guard let messages = body["messages"] as? [[String: Any]], messages.count == 1,
+          let message = messages.first, message["role"] as? String == "user",
+          let content = message["content"] as? [[String: Any]] else {
+        throw SemanticTestFailure(description: "Camera inference must send one user multimodal message without a system prompt")
+    }
+    return content
+}
+
 func require(_ condition: @autoclosure () -> Bool, _ message: String,
              file: StaticString = #filePath, line: UInt = #line) throws {
     guard condition() else {

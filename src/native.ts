@@ -56,7 +56,7 @@ export function useNativeMonitoring(session: Session | null, onPause: () => void
   }, [onPause]);
   useEffect(() => {
     if (!isNative()) return;
-    nativeCommand('sync', { taskTitle, semanticEnabled: enabled && aiEnabled, schedule: {
+    nativeCommand('sync', { taskTitle, semanticEnabled: aiEnabled, schedule: {
       sessionId: session?.id ?? null,
       running: session?.startedAt != null && !session.done,
       startedAt: session?.startedAt == null ? null : session.startedAt / 1000,

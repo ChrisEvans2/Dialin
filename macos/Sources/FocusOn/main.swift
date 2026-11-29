@@ -128,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     private func loadSemanticConfiguration() {
         do {
             guard let config = try SemanticConfiguration.discover() else {
-                manager.configureSemantic(nil, message: "未找到 config.yaml，当前使用本地监测"); return
+                manager.configureSemantic(nil, message: "未找到 config.yaml，请配置 AI 接口"); return
             }
             manager.configureSemantic(SemanticMonitor(analyzer: DeepSeekVisionClient(configuration: config), requestInterval: config.requestInterval))
         } catch {
@@ -179,13 +179,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         case "sync":
             guard let data = body["schedule"], let json = try? JSONSerialization.data(withJSONObject: data),
                   let schedule = try? JSONDecoder().decode(FocusSchedule.self, from: json) else { manager.stop(); return }
-            menuBar.synchronize(schedule, taskTitle: body["taskTitle"] as? String ?? "")
-            // Smoke tests never request access to the user's camera.
-            if smokeDirectory != nil && schedule.monitoring { return }
-            cameraBridgeGeneration += 1
-            let token = cameraBridgeGeneration
             let semanticEnabled = body["semanticEnabled"] as? Bool ?? false
             let taskTitle = body["taskTitle"] as? String ?? ""
+            menuBar.synchronize(schedule, taskTitle: taskTitle)
+            // Smoke tests never request access to the user's camera.
+            if smokeDirectory != nil && (schedule.monitoring || semanticEnabled) { return }
+            cameraBridgeGeneration += 1
+            let token = cameraBridgeGeneration
             if schedule.running && eyeDebug.isRunning {
                 eyeDebug.stop { [weak self] in
                     guard let self, !self.quitting, self.cameraBridgeGeneration == token else { return }
@@ -196,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         case "eyeTest": eyeDebug.show()
         case "monitorDiagnostics": showMonitorDiagnostics()
         case "retry": if smokeDirectory == nil { manager.retry() }
-        case "retryAI": if smokeDirectory == nil { loadSemanticConfiguration(); manager.retry() }
+        case "retryAI": if smokeDirectory == nil { loadSemanticConfiguration() }
         case "calibrate": if smokeDirectory == nil { manager.recalibrate() }
         case "settings":
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
