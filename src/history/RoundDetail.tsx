@@ -21,7 +21,7 @@ function ApplicationList({ entry, detail }: { entry: HistoryEntry; detail: Histo
     </details>}
     {usage.reminders.length > 0 && <details className="round-timeline"><summary>提醒记录</summary>
       <ol>{usage.reminders.map((r, i) => <li key={i}><span>{clockText(r.second)}</span>
-        {r.source === 'app-dwell-v1' ? '应用停留提醒' : r.source === 'legacy-semantic' ? 'AI 专注提醒' : '专注提醒'}</li>)}</ol>
+        {['app-dwell-v1', 'app-dwell-v2'].includes(r.source) ? '应用停留提醒' : r.source === 'legacy-semantic' ? 'AI 专注提醒' : '专注提醒'}</li>)}</ol>
     </details>}
   </section>;
 }

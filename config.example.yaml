@@ -5,3 +5,11 @@ API_BASE_URL: "https://api.deepseek.com"
 MODEL: "deepseek-flash" # Must support real image input.
 REQUEST_INTERVAL: 3 # Seconds between starts, 2–30. Only one request at a time.
 TIMEOUT: 12 # Seconds per request, 2–30.
+
+# Task profiles use the same native config. To use a different text model, add the
+# complete text section below. It does not inherit the camera API key.
+# text:
+#   API_BASE_URL: "http://127.0.0.1:11434/v1" # LM Studio: http://127.0.0.1:1234/v1
+#   MODEL: "qwen3:8b" # Set to the model identifier served by your endpoint.
+#   TIMEOUT: 60
+# HTTPS cloud text endpoints require API_KEY in their own section.

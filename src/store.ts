@@ -2,7 +2,8 @@ import { clampMinutes, dayKey, elapsedAt, focusSecondsAt, makePlan, sessionView 
 import type { Session } from './session';
 
 export type FocusSpan = { at: number; seconds: number; session: string; phaseIndex?: number };
-export type Task = { id: string; title: string; focusSeconds: number; distractions: number; spans: FocusSpan[] };
+export type UserSubtask = { id: string; title: string; done: boolean };
+export type Task = { id: string; title: string; sceneRequested?: boolean; subtasks?: UserSubtask[]; focusSeconds: number; distractions: number; spans: FocusSpan[] };
 export type HistoryTask = Task & { completedAt: number };
 type TrackedSession = Session & { id: string; taskId: string | null; creditedFocusSeconds: number; distractionIDs: string[] };
 export type State = {
@@ -10,8 +11,12 @@ export type State = {
   stats: { day: string; count: number }; sound: boolean; freeSpans: FocusSpan[];
 };
 export type Action =
+  | { type: 'request-scenes'; id: string }
   | { type: 'duration'; minutes: number }
   | { type: 'add'; task: { id: string; title: string }; now: number }
+  | { type: 'add-subtask'; id: string; subtask: UserSubtask }
+  | { type: 'toggle-subtask'; id: string; subtaskId: string }
+  | { type: 'remove-subtask'; id: string; subtaskId: string }
   | { type: 'remove' | 'select'; id: string }
   | { type: 'delete-history'; id: string }
   | { type: 'complete'; id: string; now: number }
@@ -37,7 +42,12 @@ export function restoreState(saved: unknown): State {
   }
   function task(value: any): Task | null {
     if (typeof value?.id !== 'string' || typeof value?.title !== 'string' || !value.title.trim()) return null;
-    return { id: value.id, title: value.title.slice(0, 160), focusSeconds: nonnegative(value.focusSeconds), distractions: Math.floor(nonnegative(value.distractions)), spans: restoreSpans(value.spans) };
+    return { id: value.id, title: value.title.slice(0, 160),
+      ...(value.sceneRequested === true ? { sceneRequested: true } : {}),
+      ...(Array.isArray(value.subtasks) ? { subtasks: value.subtasks.flatMap((s: Partial<UserSubtask> | null) =>
+        typeof s?.id === 'string' && typeof s.title === 'string' && s.title.trim()
+          ? [{ id: s.id, title: s.title.trim().slice(0, 160), done: s.done === true }] : []) } : {}),
+      focusSeconds: nonnegative(value.focusSeconds), distractions: Math.floor(nonnegative(value.distractions)), spans: restoreSpans(value.spans) };
   }
   const tasks = data.tasks.map(task).filter((t: Task | null): t is Task => t !== null);
   const history: HistoryTask[] = (Array.isArray(data.history) ? data.history : []).flatMap((value: any) => {
@@ -121,20 +131,31 @@ export function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'duration': return state.session && !state.session.done ? state : { ...state, minutes: clampMinutes(action.minutes), session: null };
     case 'add': {
-      const task = { ...action.task, focusSeconds: 0, distractions: 0, spans: [] };
+      const task = { ...action.task, sceneRequested: true, focusSeconds: 0, distractions: 0, spans: [] };
       // A task added to an anonymous timer only owns time from this point onward.
       const attach = state.session && !state.session.done && !state.session.taskId && !state.tasks.length;
       const next = attach ? settle(state, action.now) : state;
       const session = attach && next.session && !next.session.done ? { ...next.session, taskId: task.id } : next.session;
       return { ...next, session, tasks: [...next.tasks, task] };
     }
+    case 'request-scenes':
+      return { ...state, tasks: state.tasks.map(t => t.id === action.id ? { ...t, sceneRequested: true } : t) };
+    case 'add-subtask':
+      return { ...state, tasks: state.tasks.map(t => t.id !== action.id || t.subtasks?.some(s => s.id === action.subtask.id) ? t
+        : { ...t, sceneRequested: true, subtasks: [...t.subtasks ?? [], action.subtask] }) };
+    case 'toggle-subtask':
+      return { ...state, tasks: state.tasks.map(t => t.id !== action.id ? t
+        : { ...t, subtasks: t.subtasks?.map(s => s.id !== action.subtaskId ? s : { ...s, done: !s.done }) }) };
+    case 'remove-subtask':
+      return { ...state, tasks: state.tasks.map(t => t.id !== action.id ? t
+        : { ...t, subtasks: t.subtasks?.filter(s => s.id !== action.subtaskId) }) };
     case 'remove': return { ...state, tasks: state.tasks.filter(t => t.id !== action.id), session: state.session?.taskId === action.id ? null : state.session };
     case 'delete-history': return { ...state, history: state.history.filter(t => t.id !== action.id) };
     case 'select': return state.session && !state.session.done ? state : { ...state, session: null, tasks: [...state.tasks.filter(t => t.id === action.id), ...state.tasks.filter(t => t.id !== action.id)] };
     case 'complete': {
       if (!state.tasks.some(t => t.id === action.id)) return state;
       const next = settle(state, action.now);
-      const task = next.tasks.find(t => t.id === action.id)!;
+      const { sceneRequested: _requested, ...task } = next.tasks.find(t => t.id === action.id)!;
       return { ...next, tasks: next.tasks.filter(t => t.id !== action.id),
         session: next.session?.taskId === task.id ? null : next.session,
         history: [{ ...task, completedAt: action.now }, ...next.history] };

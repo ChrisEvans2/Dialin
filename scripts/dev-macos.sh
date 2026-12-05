@@ -21,6 +21,7 @@ cp macos/Info.plist "$APP/Contents/Info.plist"
 cp macos/ThirdPartyNotices.txt "$APP/Contents/Resources/ThirdPartyNotices.txt"
 rsync -a --delete dist/ "$APP/Contents/Resources/Web/"
 rsync -a --delete "$BIN_DIR/FocusOn_FocusOn.bundle/" "$APP/Contents/Resources/FocusOn_FocusOn.bundle/"
+rsync -a --delete "$BIN_DIR/FocusOn_FocusCore.bundle/" "$APP/Contents/Resources/FocusOn_FocusCore.bundle/"
 codesign --force --sign - --options runtime --entitlements macos/FocusOn.entitlements "$APP"
 codesign --verify --strict "$APP"
 

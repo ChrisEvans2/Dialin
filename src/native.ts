@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import type { Profile } from './scenes/model';
+import type { SceneSettingsData } from './scenes/SceneSettings';
 import { makePlan } from './session';
 import type { Session } from './session';
 
@@ -6,6 +8,7 @@ type MonitorStatus = { code: string; message: string };
 declare global {
   interface Window {
     __FOCUS_NATIVE__?: boolean;
+    __FOCUS_NATIVE_SCENES__?: boolean;
     __FOCUS_NATIVE_DEADLINE__?: boolean;
     __FOCUS_NATIVE_PAUSE__?: { at: number; sessionId: string };
     webkit?: { messageHandlers?: { focusOn?: { postMessage: (message: unknown) => void } } };
@@ -27,14 +30,16 @@ export function useNativeDistractions(onDistraction: (event: DistractionEvent) =
   }, [onDistraction]);
 }
 export function useNativeMonitoring(session: (Session & { taskId?: string | null }) | null,
-  onPause: (at?: number, sessionId?: string) => void, taskTitle: string, minutes: number) {
+  onPause: (at?: number, sessionId?: string) => void, taskTitle: string, minutes: number,
+  sceneProfile: Profile | null, subtaskId: string | null, settings: SceneSettingsData | null) {
   const [enabled, setEnabled] = useState(() => {
     try { return localStorage.getItem('focus-on.camera') !== 'off'; } catch { return true; }
   });
   const [status, setStatus] = useState<MonitorStatus>({ code: 'idle', message: '摄像头仅在专注时开启' });
-  const [aiEnabled, setAIEnabled] = useState(() => {
+  const [aiPreference, setAIEnabled] = useState(() => {
     try { return localStorage.getItem('focus-on.ai') === 'on'; } catch { return false; }
   });
+  const aiEnabled = settings?.cameraAuthorized ?? (!window.__FOCUS_NATIVE_SCENES__ && aiPreference);
   const [aiStatus, setAIStatus] = useState('AI 识别未启用');
   const [recording, setRecording] = useState<MonitorStatus>({ code: 'idle', message: '' });
   useEffect(() => {
@@ -73,18 +78,21 @@ export function useNativeMonitoring(session: (Session & { taskId?: string | null
     nativeCommand('sync', { taskTitle, semanticEnabled: aiEnabled, schedule: {
       sessionId: session?.id ?? null,
       taskId: session?.taskId ?? null,
+      subtaskId: session?.taskId ? subtaskId : null,
+      sceneProfile: session?.taskId ? sceneProfile : null,
       running: session?.startedAt != null && !session.done,
       startedAt: session?.startedAt == null ? null : session.startedAt / 1000,
       elapsed: session?.elapsed ?? 0,
       phases: makePlan(session?.minutes ?? minutes),
       monitoring: enabled,
     } });
-  }, [session, enabled, aiEnabled, taskTitle, minutes]);
+  }, [session, enabled, aiEnabled, taskTitle, minutes, subtaskId, sceneProfile]);
   const changeEnabled = (value: boolean) => {
     setEnabled(value);
     try { localStorage.setItem('focus-on.camera', value ? 'on' : 'off'); } catch { /* still works this session */ }
   };
   const changeAIEnabled = (value: boolean) => {
+    nativeCommand('setCameraConsent', { enabled: value, token: settings?.cameraToken });
     setAIEnabled(value);
     try { localStorage.setItem('focus-on.ai', value ? 'on' : 'off'); } catch { /* still works this session */ }
   };

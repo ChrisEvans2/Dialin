@@ -21,6 +21,11 @@ extension AppDelegate {
             }
             do {
                 try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+                if CommandLine.arguments.contains("--scenes-only") {
+                    try await checkSceneWorkflow(directory: directory, require: require)
+                    try finish()
+                    return
+                }
                 if CommandLine.arguments.contains("--phase-reminder-only") {
                     try await checkPhaseReminder(directory: directory, require: require)
                     try finish()
@@ -93,6 +98,9 @@ extension AppDelegate {
                                 saved.features.allSatisfy { $0.vision == nil && $0.classification == nil } &&
                                 replay == saved.segments && saved.reminders.isEmpty,
                                 "A minimized camera-off session records locally and replays the same decisions")
+                    try require(saved.features.allSatisfy { $0.desktop?.appSwitches == 0 && $0.desktop?.inputStatus == .disabled &&
+                                $0.taskId == recorded.taskID && $0.sceneProfile?.scenarios.contains(.preset(.reading)) == true },
+                                "Camera-off desktop signals and the active task profile reach the packaged SQLite recording")
                     if CommandLine.arguments.contains("--recording-only") {
                         try await checkRecordedDeadline(recorded.id, in: reader, require: require)
                         try finish()

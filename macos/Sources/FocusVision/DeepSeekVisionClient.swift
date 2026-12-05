@@ -1,5 +1,6 @@
 import Foundation
 import FocusCore
+import FocusConfiguration
 
 public protocol SemanticAnalyzing: Sendable {
     func analyze(frames: [CameraFrame], taskTitle: String) async throws -> SemanticObservation
@@ -25,24 +26,13 @@ public enum SemanticAPIError: Error, LocalizedError {
     }
 }
 
-private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-}
-
 public final class DeepSeekVisionClient: SemanticAnalyzing, @unchecked Sendable {
     private let configuration: SemanticConfiguration
     private let session: URLSession
-    public init(configuration: SemanticConfiguration, session: URLSession? = nil) {
-        self.configuration = configuration
-        if let session { self.session = session }
-        else {
-            let settings = URLSessionConfiguration.ephemeral
-            settings.urlCache = nil; settings.httpCookieStorage = nil
-            settings.timeoutIntervalForRequest = configuration.timeout
-            settings.timeoutIntervalForResource = configuration.timeout
-            self.session = URLSession(configuration: settings, delegate: NoRedirect(), delegateQueue: nil)
-        }
+    private let consent: CameraUploadConsent
+    public init(configuration: SemanticConfiguration, session: URLSession? = nil, consent: CameraUploadConsent = .init()) {
+        self.configuration = configuration; self.consent = consent
+        self.session = session ?? InferenceTransport.session(timeout: configuration.timeout)
     }
     public static func makeRequest(configuration: SemanticConfiguration, frames: [CameraFrame], taskTitle: String,
                                    context: [SemanticContextEntry] = []) throws -> URLRequest {
@@ -111,9 +101,9 @@ public final class DeepSeekVisionClient: SemanticAnalyzing, @unchecked Sendable 
     public func analyze(frames: [CameraFrame], taskTitle: String, context: [SemanticContextEntry]) async throws -> SemanticObservation {
         let request = try Self.makeRequest(configuration: configuration, frames: frames, taskTitle: taskTitle, context: context)
         let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
+        do { (data, response) = try await consent.send(request, via: session) }
         catch {
-            if Task.isCancelled { throw CancellationError() }
+            if Task.isCancelled || error is CancellationError { throw CancellationError() }
             if (error as? URLError)?.code == .timedOut { throw SemanticAPIError.timeout }
             throw SemanticAPIError.network
         }

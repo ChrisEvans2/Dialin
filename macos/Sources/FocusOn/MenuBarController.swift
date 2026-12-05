@@ -7,6 +7,14 @@ final class MenuBarController: NSObject {
     let panel = FocusPopoverView()
     private(set) var hoverWindow: MenuBarHoverWindow!
     var onAction: ((String) -> Void)?
+    var uploadHost: String? {
+        didSet {
+            item.length = uploadHost == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
+            item.button?.imagePosition = uploadHost == nil ? .imageOnly : .imageLeading
+            item.button?.title = uploadHost.map { "正在发送摄像头画面 · " + $0 } ?? ""
+            refresh()
+        }
+    }
     var dark = false { didSet { refresh() } }
     private var schedule: FocusSchedule?
     private var taskTitle = ""
@@ -95,7 +103,7 @@ final class MenuBarController: NSObject {
     func refresh(at now: Double = Date().timeIntervalSince1970) {
         let state = Self.displaySnapshot(schedule: schedule, taskTitle: taskTitle, at: now)
         let text = Self.summary(state, configured: schedule != nil)
-        item.button?.setAccessibilityLabel("Focus On，\(text)")
+        item.button?.setAccessibilityLabel("Focus On，\(text)" + (uploadHost.map { "，正在发送摄像头画面至 " + $0 } ?? ""))
         item.button?.setAccessibilityHelp("悬停控制计时；点击显示专注窗口")
         hoverWindow.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         panel.render(state, dark: dark, busy: busy)

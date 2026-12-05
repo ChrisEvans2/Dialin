@@ -8,6 +8,8 @@ public final class RecordingCoordinator {
         let round: RecordedRound
         var engine: DwellRule
         var taskID: String?
+        var profileTaskID: String?
+        var profile: SceneProfile?
         var status = "running"
         var breakBefore = true
         var anchorElapsed, anchorUptime, lastWall, lastUptime: Double
@@ -15,6 +17,11 @@ public final class RecordingCoordinator {
         init(_ recording: RoundRecording, at time: Double, uptime: Double, elapsed: Double) {
             round = recording.round
             taskID = round.taskID
+            if let change = recording.sceneChanges.last {
+                profileTaskID = change.taskID; profile = change.profile
+            } else {
+                profileTaskID = recording.features.last?.taskId; profile = recording.features.last?.sceneProfile
+            }
             covered = round.coveredSeconds
             anchorElapsed = max(elapsed, Double(recording.features.last?.second ?? 0))
             anchorUptime = uptime
@@ -41,7 +48,7 @@ public final class RecordingCoordinator {
 
     private let store: RecordingStore
     private let rules: RecordingRules
-    private let foregroundApp: () -> String?
+    private let sampleDesktop: (Double) -> (String?, DesktopFeatures?)
     private var active: Active?
     private var previousSchedule: FocusSchedule?
     private var currentSessionID: String?
@@ -53,6 +60,7 @@ public final class RecordingCoordinator {
         let second: Int
     }
     private var pendingReminders: [PendingReminder] = []
+    public var ruleVersion: String { active?.round.rules.version ?? rules.version }
     public var strategy: ReminderStrategy { active?.round.rules.strategy ?? .legacy }
     public var proposedReminderID: String? {
         guard let active, active.status == "running", !active.breakBefore,
@@ -63,7 +71,13 @@ public final class RecordingCoordinator {
     public init(store: RecordingStore, rules: RecordingRules = .init(), foregroundApp: @escaping () -> String?) {
         self.store = store
         self.rules = rules
-        self.foregroundApp = foregroundApp
+        self.sampleDesktop = { _ in (foregroundApp(), nil) }
+    }
+
+    public init(store: RecordingStore, rules: RecordingRules, sampleDesktop: @escaping (Double) -> (String?, DesktopFeatures?)) {
+        self.store = store
+        self.rules = rules
+        self.sampleDesktop = sampleDesktop
     }
 
     public func update(schedule: FocusSchedule, at time: Double, uptime: Double, vision: RecordedVision? = nil,
@@ -112,7 +126,7 @@ public final class RecordingCoordinator {
                                                 taskID: schedule.taskId, start: time - position.elapsed, now: time,
                                                 duration: schedule.phases[position.index].seconds, rules: rules)
             guard recording.round.status != "ended" else { return }
-            guard recording.round.rules.version == RecordingRules.currentVersion else {
+            guard RecordingRules.supportedVersions.contains(recording.round.rules.version) else {
                 throw RecordingError("本轮使用了不支持的规则版本")
             }
             active = Active(recording, at: time, uptime: uptime, elapsed: position.elapsed)
@@ -124,9 +138,15 @@ public final class RecordingCoordinator {
             active.taskID = taskID
         }
         let second = active.sampleSecond(elapsed: position.elapsed, wall: time, uptime: uptime)
+        if active.profile != schedule.sceneProfile || active.profileTaskID != schedule.taskId {
+            try store.recordSceneChange(in: id, second: second, at: time, taskID: schedule.taskId, profile: schedule.sceneProfile)
+            active.profile = schedule.sceneProfile; active.profileTaskID = schedule.taskId
+        }
         guard second >= (active.engine.current?.endSecond ?? 0) else { return }
-        let tick = FeatureTick(second: second, observedAt: time, uptime: uptime, appID: foregroundApp(),
-                               breakBefore: active.breakBefore, vision: vision, classification: classification)
+        let (appID, desktop) = sampleDesktop(uptime)
+        let tick = FeatureTick(second: second, observedAt: time, uptime: uptime, appID: appID,
+                               breakBefore: active.breakBefore, vision: vision, classification: classification,
+                               desktop: desktop, taskId: schedule.taskId, subtaskId: schedule.subtaskId, sceneProfile: schedule.sceneProfile)
         var next = active.engine
         let changes = next.ingest(tick)
         if try store.append(tick, segments: changes, to: id) {

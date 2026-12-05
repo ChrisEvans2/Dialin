@@ -24,6 +24,7 @@ public struct SegmentLabel: Codable, Equatable {
 public struct RoundRecording {
     public let round: RecordedRound
     public let features: [FeatureTick]
+    public let sceneChanges: [SceneChange]
     public let segments: [RecordingSegment]
     public let reminders: [ShownReminder]
     public let labels: [SegmentLabel]
@@ -31,6 +32,7 @@ public struct RoundRecording {
 
 public final class RecordingStore {
     let db: SQLite
+    private(set) var hasSceneHistory = false
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private let roundColumns = "id,session_id,phase_index,task_id,started_at,updated_at,planned_seconds,covered_seconds,status,rules"
@@ -48,11 +50,21 @@ public final class RecordingStore {
         }
         db = try SQLite(url: url, readOnly: readOnly)
         try db.execute("PRAGMA foreign_keys=ON")
-        let version = try db.query("PRAGMA user_version") { $0.int(0) }.first
-        if version == 0 && !readOnly {
-            try db.transaction { try db.execute(Self.schema) }
-        } else if version != 1 { throw RecordingError("不支持的监测数据库版本") }
-        if !readOnly {
+        func version() throws -> Int? { try db.query("PRAGMA user_version") { $0.int(0) }.first }
+        if readOnly {
+            let current = try version()
+            hasSceneHistory = current == 4
+            guard [1, 2, 3, 4].contains(current) else { throw RecordingError("不支持的监测数据库版本") }
+        } else {
+            try db.transaction {
+                let current = try version()
+                guard [0, 1, 2, 3, 4].contains(current) else { throw RecordingError("不支持的监测数据库版本") }
+                if current == 0 { try db.execute(Self.schema) }
+                if current == 0 || current == 1 { try db.execute(Self.sceneSchema) }
+                if [0, 1, 2].contains(current) { try db.execute(Self.scenarioSchema) }
+                if current != 4 { try db.execute(Self.sceneHistorySchema) }
+            }
+            hasSceneHistory = true
             try db.execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL")
             try db.execute("""
                 CREATE INDEX IF NOT EXISTS features_observed_at
@@ -120,7 +132,7 @@ public final class RecordingStore {
             let labels = try db.query("SELECT segment_id,value FROM labels WHERE round_id=? ORDER BY segment_id", key) {
                 SegmentLabel(segmentID: $0.string(0), value: $0.string(1))
             }
-            return RoundRecording(round: info, features: features, segments: timeline.segments, reminders: timeline.reminders, labels: labels)
+            return RoundRecording(round: info, features: features, sceneChanges: try sceneChanges(in: id), segments: timeline.segments, reminders: timeline.reminders, labels: labels)
         }
     }
 

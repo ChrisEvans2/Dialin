@@ -12,4 +12,5 @@
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSCameraUsageDescription</key><string>Focus On 在专注或眼动测试期间使用摄像头。本地模式分析头部与视线；你启用 AI 识别后会将抽样图片发送至配置的接口。本机不录像、不保存图片，暂停、休息或结束后关闭摄像头。</string>
+<key>NSAppleEventsUsageDescription</key><string>开启浏览器域名记录后，Focus On 在专注期间读取 Safari 或 Chrome 当前标签页的域名。</string>
 </dict></plist>

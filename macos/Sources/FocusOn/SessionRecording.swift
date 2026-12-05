@@ -9,6 +9,9 @@ import FocusStorage
 final class SessionRecording {
     let pilotPet = ReminderController()
     let coordinator: RecordingCoordinator
+    let store: RecordingStore
+    let desktop: DesktopSignalCollector?
+    private var desktopRound: String?
     private let writerLock: Int32
     private let onStatus: (String, String) -> Void
     private var lastStatus = ""
@@ -16,8 +19,9 @@ final class SessionRecording {
     private var timerActivity: NSObjectProtocol?
 
     init(url: URL, rules: RecordingRules, foregroundApp: @escaping () -> String? = ForegroundApplication.bundleID,
-         onStatus: @escaping (String, String) -> Void) throws {
-        let store = try RecordingStore(url: url)
+         desktop: DesktopSignalCollector? = nil, onStatus: @escaping (String, String) -> Void) throws {
+        self.store = try RecordingStore(url: url)
+        self.desktop = desktop
         let fd = open(url.path + ".writer", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw RecordingError("无法锁定监测记录文件") }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
@@ -26,7 +30,12 @@ final class SessionRecording {
         }
         writerLock = fd
         self.onStatus = onStatus
-        coordinator = RecordingCoordinator(store: store, rules: rules, foregroundApp: foregroundApp)
+        if let desktop {
+            coordinator = RecordingCoordinator(store: store, rules: rules, sampleDesktop: { uptime in
+                let (appID, features) = desktop.sample(at: uptime)
+                return (appID, features)
+            })
+        } else { coordinator = RecordingCoordinator(store: store, rules: rules, foregroundApp: foregroundApp) }
     }
 
     deinit {
@@ -49,10 +58,20 @@ final class SessionRecording {
 
     func update(_ schedule: FocusSchedule, at now: Double, uptime: Double, vision: RecordedVision?,
                 classification: RecordedClassification?) -> String? {
-        setTimerActivity(schedule.running && schedule.position(at: now) != nil && schedule.sessionId != nil)
+        let position = schedule.position(at: now)
+        let round = position.flatMap { point -> String? in
+            guard schedule.running, schedule.phases[point.index].kind == "focus", let id = schedule.sessionId else { return nil }
+            return "\(id)#\(point.index)"
+        }
+        if round != desktopRound {
+            desktop?.stop()
+            if round != nil { desktop?.start() }
+            desktopRound = round
+        }
+        setTimerActivity(schedule.running && position != nil && schedule.sessionId != nil)
         do {
             try coordinator.update(schedule: schedule, at: now, uptime: uptime, vision: vision, classification: classification)
-            let tracking = schedule.sessionId != nil && schedule.phase(at: now) == "focus"
+            let tracking = round != nil
             publish(tracking ? "recording" : "idle", tracking ? "正按秒在本机记录前台应用标识" : "专注期间在本机记录前台应用标识")
             guard tracking, coordinator.strategy == .dwell, let id = coordinator.proposedReminderID else {
                 hidePilot()
@@ -62,7 +81,7 @@ final class SessionRecording {
             pilotPet.show()
             guard !pilotPet.panels.isEmpty else { return nil }
             shownPilotID = id
-            shown(id: id, source: RecordingRules.currentVersion, at: now)
+            shown(id: id, source: coordinator.ruleVersion, at: now)
             return id
         } catch {
             hidePilot()
@@ -77,6 +96,7 @@ final class SessionRecording {
     }
 
     func suspend(at time: Double) {
+        desktop?.stop(); desktopRound = nil
         setTimerActivity(false)
         hidePilot()
         do {

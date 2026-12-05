@@ -121,6 +121,12 @@ final class FocusSessionManager {
         tick()
         return true
     }
+    func disableSemantic() {
+        semanticRequested = false
+        stopSemanticCapture()
+        tick()
+    }
+
     func retry() { guard !terminated else { return }; failed = false; stopMonitoring(); tick() }
     func recalibrate() {
         guard !terminated, localEnabled else { return }

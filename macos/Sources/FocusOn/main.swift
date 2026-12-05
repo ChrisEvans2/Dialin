@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var window: NSWindow!
     var webView: WKWebView!
     let manager = FocusSessionManager()
+    private(set) var scenes: SceneBridge!
     let eyeDebug = EyeDebugController()
     let monitorDiagnostics = MonitorDiagnosticsController()
     private(set) var menuBar: MenuBarController!
@@ -57,7 +58,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             smokeDirectory = CommandLine.arguments[index + 1]
         }
         configureRecording()
-        if smokeDirectory == nil { loadSemanticConfiguration() }
+        scenes = SceneBridge(manager: manager, smoke: smokeDirectory != nil) { [weak self] name, detail in self?.emit(name, detail: detail) }
+        scenes.cameraConsent.onActivity = { [weak self] host in
+            self?.window?.title = host.map { "正在发送摄像头画面 · " + $0 } ?? "Focus On · 专注时刻"
+            self?.menuBar?.uploadHost = host
+            self?.emit("focus-native-camera-transfer", detail: ["host": host ?? ""])
+        }
+        scenes.reload()
         eyeDebug.prepareToStart = { [weak self] completion in
             guard let self else { return }
             self.rememberPause()
@@ -148,8 +155,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let environment = smokeDirectory == nil ? ProcessInfo.processInfo.environment : [:]
         historyReader = RecordingHistoryReader(databaseURL: url)
         do {
-            let foreground: () -> String? = smokeDirectory == nil ? ForegroundApplication.bundleID : { "com.focuson.fixture" }
-            manager.recording = try SessionRecording(url: url, rules: SessionRecording.rules(environment: environment), foregroundApp: foreground) {
+            var sources = DesktopSources()
+            if smokeDirectory != nil {
+                sources.foreground = { DesktopApp(id: "com.focuson.fixture", pid: 100) }
+                sources.observe = { _ in {} }
+                sources.input = { enabled, _ in (enabled ? .denied : .disabled, nil) }
+                sources.stopInput = {}
+                sources.titleTrusted = { false }
+                sources.title = { _ in ContextValue(status: .denied) }
+                sources.domain = { _, _, _ in ContextValue(status: .denied) }
+            }
+            manager.recording = try SessionRecording(url: url, rules: SessionRecording.rules(environment: environment),
+                                                      desktop: DesktopSignalCollector(sources: sources)) {
                 [weak self] code, message in
                 self?.recordingStatus = ["code": code, "message": message]
                 self?.emit("focus-native-recording", detail: ["code": code, "message": message])
@@ -159,16 +176,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         }
     }
 
-    private func loadSemanticConfiguration() {
-        do {
-            guard let config = try SemanticConfiguration.discover() else {
-                manager.configureSemantic(nil, message: "未找到 config.yaml，请配置 AI 接口"); return
-            }
-            manager.configureSemantic(SemanticMonitor(analyzer: DeepSeekVisionClient(configuration: config), requestInterval: config.requestInterval))
-        } catch {
-            manager.configureSemantic(nil, message: (error as? SemanticConfigurationError)?.errorDescription ?? "无法加载 AI 配置")
-        }
-    }
     private func rememberPause() {
         guard pendingWebPause == nil, let schedule = manager.schedule, schedule.running,
               let id = schedule.sessionId, let start = schedule.startedAt else { return }
@@ -178,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     }
     private func configureWebBootstrap(_ controller: WKUserContentController) {
         // Restore a renderer that died during a native pause before React settles its timer.
-        var source = "window.__FOCUS_NATIVE__ = true; window.__FOCUS_NATIVE_DEADLINE__ = true;"
+        var source = "window.__FOCUS_NATIVE__ = true; window.__FOCUS_NATIVE_SCENES__ = true; window.__FOCUS_NATIVE_DEADLINE__ = true;"
         if let pendingWebPause, let data = try? JSONSerialization.data(withJSONObject: pendingWebPause.detail) {
             source += "window.__FOCUS_NATIVE_PAUSE__ = " + String(decoding: data, as: UTF8.self) + ";"
         }
@@ -198,6 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateNow }
         quitting = true
+        scenes.cancelRequests()
         rememberPause()
         eyeDebug.stop { [weak self] in
             guard let self else { sender.reply(toApplicationShouldTerminate: true); return }
@@ -234,7 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         case "sync":
             guard let data = body["schedule"], let json = try? JSONSerialization.data(withJSONObject: data),
                   let schedule = try? JSONDecoder().decode(FocusSchedule.self, from: json) else { manager.stop(); return }
-            let semanticEnabled = body["semanticEnabled"] as? Bool ?? false
+            let semanticEnabled = body["semanticEnabled"] as? Bool == true && scenes.cameraConsent.authorized
             let taskTitle = body["taskTitle"] as? String ?? ""
             if let pendingWebPause {
                 guard pendingWebPause.accepts(schedule) else { return }
@@ -273,11 +281,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         case "eyeTest": eyeDebug.show()
         case "monitorDiagnostics": showMonitorDiagnostics()
         case "retry": if smokeDirectory == nil { manager.retry() }
-        case "retryAI": if smokeDirectory == nil { loadSemanticConfiguration() }
+        case "retryAI": if smokeDirectory == nil { scenes.reload() }
+        case "scenePlan", "correctScene", "cancelScene", "setTextPrivacy", "setDesktopSignal", "setCameraConsent":
+            scenes.handle(command, body: body)
         case "calibrate": if smokeDirectory == nil { manager.recalibrate() }
         case "settings":
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
         case "ready":
+            scenes.publish()
+            emit("focus-native-camera-transfer", detail: ["host": menuBar.uploadHost ?? ""])
             emit("focus-native-status", detail: ["code": "idle", "message": "摄像头仅在专注时开启"])
             emit("focus-native-recording", detail: recordingStatus)
             if let pendingWebPause { emit("focus-native-pause", detail: pendingWebPause.detail) }
@@ -286,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         }
     }
     func emit(_ name: String, detail: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: detail), let json = String(data: data, encoding: .utf8) else { return }
+        guard let webView, let data = try? JSONSerialization.data(withJSONObject: detail), let json = String(data: data, encoding: .utf8) else { return }
         webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('\(name)', {detail: \(json)}))", completionHandler: nil)
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -295,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         decisionHandler(url?.scheme == "focuson" && url?.host == "app" ? .allow : .cancel)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        scenes.cancelRequests()
         rememberPause()
         configureWebBootstrap(webView.configuration.userContentController)
         cameraBridgeGeneration += 1

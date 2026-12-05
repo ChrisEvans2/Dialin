@@ -1,0 +1,296 @@
+{
+  "studyActions": [
+    "学",
+    "复习",
+    "了解",
+    "study",
+    "learn"
+  ],
+  "technicalTopics": [
+    "rag",
+    "算法",
+    "编程",
+    "计算机",
+    "机器学习",
+    "检索增强",
+    "algorithm",
+    "programming"
+  ],
+  "appNames": {
+    "com.apple.safari": "Safari",
+    "com.google.chrome": "Chrome",
+    "com.apple.preview": "Preview",
+    "com.microsoft.vscode": "Visual Studio Code",
+    "com.apple.terminal": "Terminal",
+    "com.apple.dt.xcode": "Xcode",
+    "com.apple.iwork.pages": "Pages",
+    "com.apple.textedit": "TextEdit",
+    "com.microsoft.word": "Microsoft Word",
+    "com.apple.notes": "Notes",
+    "com.apple.ibooksx": "Books",
+    "us.zoom.xos": "zoom.us",
+    "com.microsoft.teams2": "Microsoft Teams",
+    "com.apple.facetime": "FaceTime"
+  },
+  "presets": [
+    {
+      "mode": "paper",
+      "keywords": [
+        "纸笔",
+        "纸上",
+        "纸质",
+        "手写",
+        "临摹",
+        "素描",
+        "字帖",
+        "paperback",
+        "handwrite",
+        "临帖",
+        "速写"
+      ],
+      "actions": [
+        "纸上",
+        "纸笔",
+        "手写",
+        "手绘",
+        "徒手画",
+        "临摹",
+        "铅笔",
+        "针管笔",
+        "练字"
+      ],
+      "scenario": {
+        "name": "纸笔书写",
+        "focus_surface": "offscreen",
+        "allowed_apps": [],
+        "allowed_sites": [],
+        "input_cadence": "low",
+        "head_down_ok": true,
+        "staring_ok": false
+      }
+    },
+    {
+      "mode": "video",
+      "keywords": [
+        "视频",
+        "网课",
+        "看课",
+        "录播",
+        "讲座回放",
+        "watch",
+        "video",
+        "播放器",
+        "课堂录像"
+      ],
+      "actions": [
+        "看课",
+        "网课",
+        "录播",
+        "课堂录像",
+        "课程回放",
+        "讲座回放",
+        "视频教程"
+      ],
+      "scenario": {
+        "name": "看课程视频",
+        "focus_surface": "screen",
+        "allowed_apps": [
+          "Safari",
+          "Chrome"
+        ],
+        "allowed_sites": [
+          "bilibili.com",
+          "youtube.com"
+        ],
+        "input_cadence": "low",
+        "head_down_ok": false,
+        "staring_ok": true
+      }
+    },
+    {
+      "mode": "meeting",
+      "keywords": [
+        "会议",
+        "开会",
+        "面谈",
+        "面试",
+        "讨论会",
+        "例会",
+        "meeting",
+        "interview",
+        "站会",
+        "评审会",
+        "回顾会"
+      ],
+      "actions": [
+        "开会",
+        "开站会",
+        "参加会议",
+        "主持会议",
+        "视频会议"
+      ],
+      "scenario": {
+        "name": "开会讨论",
+        "focus_surface": "mixed",
+        "allowed_apps": [
+          "zoom.us",
+          "Microsoft Teams",
+          "FaceTime"
+        ],
+        "allowed_sites": [],
+        "input_cadence": "intermittent",
+        "head_down_ok": true,
+        "staring_ok": true
+      }
+    },
+    {
+      "mode": "coding",
+      "keywords": [
+        "编程",
+        "代码",
+        "调试",
+        "接口",
+        "实现",
+        "修复",
+        "单测",
+        "重构",
+        "debug",
+        "coding",
+        "swift",
+        "python",
+        "sql",
+        "函数",
+        "程序",
+        "测试用例",
+        "单元测试"
+      ],
+      "actions": [
+        "写代码",
+        "写程序",
+        "写函数",
+        "写单测",
+        "写测试",
+        "调试",
+        "重构",
+        "编译",
+        "用 c "
+      ],
+      "scenario": {
+        "name": "动手写代码",
+        "focus_surface": "screen",
+        "allowed_apps": [
+          "Visual Studio Code",
+          "Terminal",
+          "Xcode"
+        ],
+        "allowed_sites": [
+          "github.com"
+        ],
+        "input_cadence": "high",
+        "head_down_ok": false,
+        "staring_ok": true
+      }
+    },
+    {
+      "mode": "writing",
+      "keywords": [
+        "写作",
+        "撰写",
+        "草稿",
+        "写报告",
+        "写文档",
+        "整理笔记",
+        "编辑",
+        "邮件",
+        "翻译",
+        "write",
+        "draft",
+        "写信",
+        "写个人",
+        "拟一",
+        "点评"
+      ],
+      "actions": [
+        "起草",
+        "草拟",
+        "撰写",
+        "写报告",
+        "写文档",
+        "写邮件",
+        "写一",
+        "整理笔记",
+        "会议纪要",
+        "会议报告"
+      ],
+      "scenario": {
+        "name": "撰写文稿",
+        "focus_surface": "screen",
+        "allowed_apps": [
+          "Pages",
+          "TextEdit",
+          "Microsoft Word",
+          "Notes"
+        ],
+        "allowed_sites": [],
+        "input_cadence": "high",
+        "head_down_ok": true,
+        "staring_ok": true
+      }
+    },
+    {
+      "mode": "reading",
+      "keywords": [
+        "阅读",
+        "读",
+        "文献",
+        "论文",
+        "电子书",
+        "read",
+        "pdf",
+        "书评"
+      ],
+      "actions": [
+        "阅读",
+        "读完",
+        "读懂",
+        "精读",
+        "通读",
+        "研读",
+        "查阅"
+      ],
+      "scenario": {
+        "name": "阅读技术文档",
+        "focus_surface": "mixed",
+        "allowed_apps": [
+          "Safari",
+          "Chrome",
+          "Preview",
+          "Books"
+        ],
+        "allowed_sites": [
+          "arxiv.org",
+          "docs.langchain.com",
+          "developer.apple.com",
+          "developer.mozilla.org"
+        ],
+        "input_cadence": "low",
+        "head_down_ok": true,
+        "staring_ok": true
+      }
+    },
+    {
+      "mode": "general",
+      "keywords": [],
+      "actions": [],
+      "scenario": {
+        "name": "通用",
+        "focus_surface": "mixed",
+        "allowed_apps": [],
+        "allowed_sites": [],
+        "input_cadence": "intermittent",
+        "head_down_ok": true,
+        "staring_ok": true
+      }
+    }
+  ]
+}

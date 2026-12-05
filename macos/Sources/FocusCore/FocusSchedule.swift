@@ -15,13 +15,17 @@ public struct FocusSchedule: Codable {
     public let monitoring: Bool
     public let sessionId: String?
     public let taskId: String?
+    public let subtaskId: String?
+    public let sceneProfile: SceneProfile?
 
     public init(running: Bool, startedAt: Double?, elapsed: Double,
-                phases: [FocusPhase], monitoring: Bool, sessionId: String? = nil, taskId: String? = nil) {
+                phases: [FocusPhase], monitoring: Bool, sessionId: String? = nil, taskId: String? = nil,
+                subtaskId: String? = nil, sceneProfile: SceneProfile? = nil) {
         self.running = running; self.startedAt = startedAt; self.elapsed = elapsed
         self.phases = phases; self.monitoring = monitoring
         self.sessionId = sessionId
         self.taskId = taskId
+        self.subtaskId = subtaskId; self.sceneProfile = sceneProfile
     }
     public var isValid: Bool {
         elapsed.isFinite && elapsed >= 0 && elapsed <= 7200 &&

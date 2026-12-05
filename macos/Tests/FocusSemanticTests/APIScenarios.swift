@@ -49,11 +49,17 @@ enum APIScenarios {
     static func configuration() throws -> SemanticConfiguration {
         try SemanticConfiguration(apiKey: "unit-test-dummy", baseURL: "https://vision.example.test/v1", timeout: 2)
     }
-    static func client() throws -> (DeepSeekVisionClient, URLSession) {
+    static func client(consent: CameraUploadConsent? = nil) throws -> (DeepSeekVisionClient, URLSession) {
         let settings = URLSessionConfiguration.ephemeral
         settings.protocolClasses = [StubProtocol.self]
         let session = URLSession(configuration: settings)
-        return (DeepSeekVisionClient(configuration: try configuration(), session: session), session)
+        let config = try configuration()
+        let gate = consent ?? CameraUploadConsent()
+        if consent == nil {
+            gate.configure(endpoint: config.endpoint, privacy: .standard)
+            gate.setAuthorized(true, for: config.endpoint)
+        }
+        return (DeepSeekVisionClient(configuration: config, session: session, consent: gate), session)
     }
     static func run() async {
         await SemanticChecks.check("Requests carry chronological image content, JSON output and disabled thinking") {
@@ -113,6 +119,65 @@ enum APIScenarios {
             defer { session.invalidateAndCancel() }
             let result = try await client.analyze(frames: [testFrame(0), testFrame(2)], taskTitle: "Test")
             try require(result.action == .phoneUse && StubProtocol.counts().starts == 1, "Mock transport was not used exactly once")
+        }
+        await SemanticChecks.check("Camera uploads need destination-specific consent after enabling text, local privacy or changing endpoint") {
+            let gate = CameraUploadConsent()
+            let endpoint = try configuration().endpoint
+            let other = URL(string: "https://other.example.test/v1/chat/completions")!
+            let (client, session) = try client(consent: gate)
+            defer { session.invalidateAndCancel() }
+            StubProtocol.prepare(.response(200, try responseData(observation())))
+            var activity: [String?] = []
+            gate.onActivity = { activity.append($0) }
+            func request() async -> SemanticObservation? {
+                try? await client.analyze(frames: [testFrame(0), testFrame(2)], taskTitle: "Test")
+            }
+            let baseline = await request()
+            gate.configure(endpoint: endpoint, privacy: .enhanced)
+            let enhanced = await request()
+            gate.setAuthorized(true, for: other)
+            let wrong = await request()
+            try require(baseline == nil && enhanced == nil && wrong == nil &&
+                        StubProtocol.counts().starts == 0 && activity.isEmpty,
+                        "Text privacy or consent for another destination started a camera request")
+
+            gate.setAuthorized(true, for: endpoint)
+            let granted = await request()
+            try require(granted?.action == .phoneUse && StubProtocol.counts().starts == 1 &&
+                        activity == [endpoint.host, nil], "An authorized upload did not show its active destination")
+            gate.configure(endpoint: endpoint, privacy: .local)
+            gate.setAuthorized(true, for: endpoint)
+            let local = await request()
+            gate.configure(endpoint: endpoint, privacy: .enhanced)
+            let promoted = await request()
+            gate.setAuthorized(true, for: endpoint)
+            gate.configure(endpoint: other, privacy: .enhanced)
+            let changed = await request()
+            try require(local == nil && promoted == nil && changed == nil &&
+                        StubProtocol.counts().starts == 1 && activity == [endpoint.host, nil],
+                        "Local privacy, a later upgrade or an endpoint change reused old upload consent")
+        }
+        await SemanticChecks.check("Revoking a live camera upload clears activity, cancels transfer and blocks the next packet") {
+            let endpoint = try configuration().endpoint
+            let gate = CameraUploadConsent()
+            gate.configure(endpoint: endpoint, privacy: .standard)
+            gate.setAuthorized(true, for: endpoint)
+            let (client, session) = try client(consent: gate)
+            defer { session.invalidateAndCancel() }
+            var activity: [String?] = []
+            gate.onActivity = { activity.append($0) }
+            StubProtocol.prepare(.hold)
+            let task = Task { try await client.analyze(frames: [testFrame(0), testFrame(2)], taskTitle: "Test") }
+            try await eventually("The synthetic transfer did not start") { StubProtocol.counts().starts == 1 }
+            try require(activity == [endpoint.host], "The destination was hidden during an active transfer")
+            gate.setAuthorized(false, for: endpoint)
+            try require(activity == [endpoint.host, nil] && !gate.authorized, "Revocation left a stale transfer indicator")
+            let result = try? await task.value
+            try require(result == nil, "The revoked camera packet produced an observation")
+            try await eventually("The revoked transfer was not cancelled") { StubProtocol.counts().stops >= 1 }
+            let denied = try? await client.analyze(frames: [testFrame(2), testFrame(3)], taskTitle: "Test")
+            try require(denied == nil && StubProtocol.counts().starts == 1 && activity == [endpoint.host, nil],
+                        "A second packet was sent after revocation")
         }
         await SemanticChecks.check("HTTP failures expose status only, never the provider's raw body") {
             let sentinel = "UNIT_TEST_PROVIDER_SECRET_987"

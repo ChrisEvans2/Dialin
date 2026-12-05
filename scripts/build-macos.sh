@@ -17,6 +17,7 @@ cp build/FocusOn.icns "$APP/Contents/Resources/FocusOn.icns"
 rsync -a --delete dist/ "$APP/Contents/Resources/Web/"
 # Keep SwiftPM image resources inside the distributable app, not in the build cache.
 rsync -a --delete "$BINARY_DIR/FocusOn_FocusOn.bundle/" "$APP/Contents/Resources/FocusOn_FocusOn.bundle/"
+rsync -a --delete "$BINARY_DIR/FocusOn_FocusCore.bundle/" "$APP/Contents/Resources/FocusOn_FocusCore.bundle/"
 codesign --force --sign "${FOCUS_SIGN_IDENTITY:--}" --options runtime --entitlements macos/FocusOn.entitlements "$APP"
 codesign --verify --strict "$APP"
 echo "Built: $PWD/$APP"

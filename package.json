@@ -18,7 +18,9 @@
     "test:semantic": "swift run --package-path macos FocusSemanticChecks",
     "test:mac": "bash scripts/smoke-macos.sh",
     "gaze:debug": "bash scripts/gaze-debug.sh",
-    "test:gaze-debug": "bash scripts/gaze-debug.sh --smoke-test"
+    "test:gaze-debug": "bash scripts/gaze-debug.sh --smoke-test",
+    "test:scenes": "swift run --package-path macos FocusSceneChecks",
+    "eval:scenes": "swift run --package-path macos FocusSceneEval"
   },
   "keywords": [],
   "author": "",

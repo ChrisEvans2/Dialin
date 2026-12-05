@@ -5,6 +5,10 @@ import { ArrowElbowDownLeft, Check, GearSix, Minus, Pause, PencilSimple, Play, P
 import { Dial } from './Dial';
 import { dayKey, sessionView } from './session';
 import { useSessionClock } from './useSessionClock';
+import { TaskScene } from './scenes/TaskScene';
+import { UserSubtasks } from './scenes/UserSubtasks';
+import { SceneSettings, useSceneSettings } from './scenes/SceneSettings';
+import { useTaskScenes } from './scenes/useTaskScenes';
 import { HistoryPanel } from './HistoryPanel';
 import { createID, loadState, reducer, STORAGE } from './store';
 import type { Action, Task } from './store';
@@ -45,6 +49,7 @@ function App() {
   const [draft, setDraft] = useState('');
   const [focusMode, setFocusMode] = useState<'pointer' | 'keyboard'>('keyboard');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyMounted, setHistoryMounted] = useState(false);
   const [sliding, setSliding] = useState(false);
   const reducedMotion = useReducedMotion();
@@ -67,14 +72,16 @@ function App() {
   const resting = locked && view.phase.kind === 'break';
   const current = state.tasks[0];
   const phaseKey = state.session ? `${view.index}:${state.session.done}` : '';
+  const { settings: sceneSettings, uploadHost } = useSceneSettings();
+  const scene = useTaskScenes(state.tasks, sceneSettings?.revision ?? (window.__FOCUS_NATIVE_SCENES__ ? -1 : 0), dispatch);
   const monitor = useNativeMonitoring(state.session, (at, sessionId) => {
     const time = Date.now(); setNow(time); dispatch({ type: 'pause', now: at ?? time, sessionId });
-  }, current?.title ?? '', state.minutes);
+  }, current?.title ?? '', state.minutes, current ? scene.profile : null, current?.subtasks?.find(s => !s.done)?.id ?? null, sceneSettings);
   const monitoringEnabled = monitor.enabled || monitor.aiEnabled;
   const cameraLabel = monitoringEnabled ? monitorLabels[monitor.status.code] ?? '专注提醒' : '仅计时';
   const monitorLabel = monitor.recording.code === 'error' ? '记录不可用'
     : !monitoringEnabled && monitor.recording.code === 'recording' ? '本机记录中' : cameraLabel;
-  const monitoringMessage = [monitoringEnabled ? monitor.status.message : '摄像头已关闭', monitor.recording.message].filter(Boolean).join(' · ');
+  const monitoringMessage = [monitoringEnabled ? monitor.status.message : '摄像头已关闭，仅观察电脑活动', monitor.recording.message].filter(Boolean).join(' · ');
   const canRetryCamera = ['unavailable', 'unknown'].includes(monitor.status.code);
 
   useNativeDistractions(event => dispatch({ type: 'distraction', ...event }));
@@ -115,10 +122,7 @@ function App() {
     if (state.sound) { audio.current ??= new AudioContext(); void audio.current.resume(); }
     const time = Date.now();
     // Submit a draft on start/resume; pausing must leave unfinished input alone.
-    if (!running && draft.trim()) {
-      dispatch({ type: 'add', task: { id: createID(), title: draft.trim() }, now: time });
-      setDraft('');
-    }
+    if (!running) submitDraft(time);
     setNow(time); dispatch({ type: 'toggle', now: time, sessionId: createID() });
   }
   useEffect(() => {
@@ -129,16 +133,15 @@ function App() {
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
   });
-  function addTask(e: React.FormEvent) {
-    e.preventDefault();
+  function submitDraft(time: number) {
     if (!draft.trim()) return;
-    dispatch({ type: 'add', task: { id: createID(), title: draft.trim() }, now: Date.now() }); setDraft('');
+    dispatch({ type: 'add', task: { id: createID(), title: draft.trim() }, now: time }); setDraft('');
   }
   const duration = (minutes: number) => dispatch({ type: 'duration', minutes });
 
   function renderComposer() {
     return <div className="composer-section">
-            <form onSubmit={addTask} className="task-form">
+            <form onSubmit={e => { e.preventDefault(); submitDraft(Date.now()); }} className="task-form">
               <label htmlFor="task-input" className="sr-only">{hasTasks ? '添加下一个任务' : '当前要专注的任务'}</label>
               {hasTasks ? <Plus size={20} /> : <PencilSimple size={22} />}
               <input id="task-input" value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.nativeEvent.isComposing && e.key === 'Enter') e.preventDefault(); }} maxLength={160} autoComplete="off" placeholder="接下来要做什么" />
@@ -153,6 +156,7 @@ function App() {
       onKeyDownCapture={event => {
         if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) setFocusMode('keyboard');
       }}>
+      {uploadHost && !settingsOpen && <span className="camera-transfer window-transfer" role="status">正在发送摄像头画面 · {uploadHost}</span>}
       <div className={`page-viewport${historyOpen ? ' is-history' : ''}`}>
       <motion.div className="page-track" initial={false} animate={{ y: historyOpen ? '-100%' : '0%' }}
         transition={{ type: 'tween', duration: reducedMotion ? 0 : 0.55, ease: [0.65, 0, 0.35, 1] }}
@@ -176,7 +180,7 @@ function App() {
             <span className="monitor-dot" aria-hidden="true" />{monitorLabel}
           </span>}
           {monitor.native && <button className="icon-button minimize-button" aria-label="最小化到菜单栏" title="最小化到菜单栏，计时继续" onClick={() => nativeCommand('minimizeToMenuBar')}><Minus size={22} /></button>}
-        <button className="icon-button settings-button" aria-label="设置" onClick={() => dialog.current?.showModal()}><GearSix size={22} /></button></div>
+        <button className="icon-button settings-button" aria-label="设置" onClick={() => { dialog.current?.showModal(); setSettingsOpen(true); }}><GearSix size={22} /></button></div>
       </header>
       <main className={`main${hasTasks ? ' has-tasks' : ''}`}>
         <div className="workspace">
@@ -184,8 +188,13 @@ function App() {
             {hasTasks && <motion.section className="task-section" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: 0.3 }} aria-label="任务列表">
               <div className="current-task">
                 <h1>{current.title}</h1>
-                <button className="complete-task" aria-label={`完成任务：${current.title}`} onClick={() => { dispatch({ type: 'complete', id: current.id, now: Date.now() }); setNotice('又完成了一件事，做得很好。'); }}><Check size={21} /></button>
+                <button className="complete-task" aria-label={`完成任务：${current.title}`} title="完成当前任务" onClick={() => { dispatch({ type: 'complete', id: current.id, now: Date.now() }); setNotice('又完成了一件事，做得很好。'); }}><Check size={18} weight="bold" /></button>
               </div>
+              <TaskScene disabled={!!window.__FOCUS_NATIVE_SCENES__ && !sceneSettings} {...scene} />
+              <UserSubtasks key={current.id} items={current.subtasks ?? []}
+                add={title => dispatch({ type: 'add-subtask', id: current.id, subtask: { id: createID(), title, done: false } })}
+                toggle={subtaskId => dispatch({ type: 'toggle-subtask', id: current.id, subtaskId })}
+                remove={subtaskId => dispatch({ type: 'remove-subtask', id: current.id, subtaskId })} />
               {state.tasks.length > 1 && <TaskQueue tasks={state.tasks.slice(1)} locked={locked} dispatch={dispatch} />}
             </motion.section>}
           </AnimatePresence>
@@ -220,8 +229,9 @@ function App() {
       </div>
       <div className="sr-only" role="status" aria-live="polite">{state.session?.done ? '本次专注已完成' : locked ? view.phase.kind === 'break' ? '进入五分钟休息' : `第 ${Math.floor(view.index / 2) + 1} 段专注${running ? '进行中' : '已暂停'}` : ''}</div>
       <div className="sr-only" role="status">{notice}</div>
-      <dialog ref={dialog} className="settings-dialog" onClick={e => { if (e.target === dialog.current) dialog.current.close(); }}>
+      <dialog ref={dialog} className="settings-dialog" onClose={() => setSettingsOpen(false)} onClick={e => { if (e.target === dialog.current) dialog.current.close(); }}>
         <div className="dialog-heading"><h2>专注偏好</h2><button className="icon-button" aria-label="关闭设置" onClick={() => dialog.current?.close()}><X size={20} /></button></div>
+        {uploadHost && settingsOpen && <p className="camera-transfer" role="status">正在发送摄像头画面 · {uploadHost}</p>}
         <div className="theme-setting"><span>外观主题</span>
           <div className="theme-options" role="radiogroup" aria-label="外观主题">
             {(['light', 'dark'] as Theme[]).map(value => <label className="theme-option" key={value}>
@@ -233,10 +243,11 @@ function App() {
         </div>
         <label className="setting-row"><span><strong>阶段结束提示音</strong><small>专注或休息结束时，轻声提醒。</small></span><input type="checkbox" role="switch" checked={state.sound} onChange={e => { dispatch({ type: 'sound', enabled: e.target.checked }); if (e.target.checked) { audio.current ??= new AudioContext(); void audio.current.resume(); } }} /></label>
         <div className="settings-info"><span>总时长包含休息</span><p>满 35 分钟后自动分段，每段专注不超过 25 分钟，段间休息 5 分钟。休息结束后自动继续。</p></div>
+        {monitor.native && sceneSettings && <SceneSettings settings={sceneSettings} />}
         <div className="settings-info camera-settings">
           {monitor.native ? <>
             <label className="setting-row"><span><strong>摄像头专注提醒</strong><small>在本机识别头部和视线，持续偏离时提醒。</small></span><input type="checkbox" role="switch" aria-label="摄像头专注提醒" checked={monitor.enabled} onChange={e => monitor.setEnabled(e.target.checked)} /></label>
-            <label className="setting-row"><span><strong>AI 摄像头识别</strong><small>结合当前任务与连续画面，推断可能的专注或分神状态。</small></span><input type="checkbox" role="switch" aria-label="AI 摄像头识别" checked={monitor.aiEnabled} onChange={e => monitor.setAIEnabled(e.target.checked)} /></label>
+            <label className="setting-row"><span><strong>AI 摄像头识别</strong><small>{sceneSettings?.cameraHost ? '允许发送抽样画面至 ' + sceneSettings.cameraHost : '结合当前任务与连续画面，推断可能的专注或分神状态。'}</small></span><input type="checkbox" role="switch" aria-label="AI 摄像头识别" disabled={window.__FOCUS_NATIVE_SCENES__ && (!sceneSettings?.cameraHost || sceneSettings.privacy === 'local')} checked={monitor.aiEnabled} onChange={e => monitor.setAIEnabled(e.target.checked)} /></label>
             <p role="status">{monitoringMessage}</p>
             {monitoringEnabled && monitor.status.code === 'denied' ? <div className="camera-actions">
               <button onClick={() => nativeCommand('settings')}>打开摄像头权限设置</button>

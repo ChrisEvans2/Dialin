@@ -92,6 +92,20 @@ npm run mac:open
 
 **只想在浏览器里试试**：`npm install && npm run dev`，打开终端显示的本地地址即可使用任务与计时功能（摄像头提醒为 macOS 应用专属）。
 
+## 桌面信号与任务画像
+
+在 macOS 应用的「设置 → 桌面信号与任务画像」中可分别开启键鼠活动、窗口标题和浏览器域名。默认只记录前台 App 和切换次数。键鼠采集只统计按下、点击、滚动次数及间隔。窗口标题通过辅助功能读取，域名只在 Safari / Chrome 位于前台时按需申请自动化权限。权限缺失时继续记录可用来源，回放优先显示标题，其次是域名和 App。每次暂停、休息或结束都会停止采集。[Apple 焦点窗口属性](https://developer.apple.com/documentation/applicationservices/kaxfocusedwindowattribute)
+
+输入任务后按回车加入队列，也可以直接点「开始任务」。文本模型会在后台分析可能的使用场景。例如「学 RAG」可能涉及看课、读文档和写代码。候选自动显示，计时可以立即开始。模型把握较低时仍会显示候选，监测使用全局规则。模型不可用时使用本地规则。
+
+点场景旁的叉可排除该场景，也可以通过「调整场景（可选）」指定一个场景。修正立即用于本轮，同名任务沿用这项偏好。清空手选场景后使用全局规则。点「恢复自动分析」可重新获取候选，先前排除的场景会继续隐藏。
+
+「子任务」用来添加和勾选自己写的事项。名称为整项任务补充上下文，勾选只更新完成情况。历史和回放沿用同一项任务和计时轮次。浏览器版提供相同的手写清单、本地场景和手动纠正。
+
+文本模型沿用原生 YAML 配置，也可配置独立的 `text` 段。标准和增强档发送任务名与手写子任务名，本地档只可发送任务名，子任务名在本机处理。关闭文本端点可全程使用本地规则。云端摄像头画面单独按端点授权。传输期间主窗口和菜单栏显示目标主机，撤销或切到本地档立即取消上传。[配置示例](config.example.yaml) · [画像评测与复验](docs/evaluation/README.md)
+
+打包后可运行 `"build/Focus On.app/Contents/MacOS/FocusOn" --smoke-test "$(mktemp -d)" --scenes-only`。专项使用隔离数据库和替身模型，在真实任务卡里验证手写清单、同名偏好、同轮纠正与原生回放。
+
 ## 本机记录与离线回放
 
 macOS 版在运行中的专注阶段每秒记录前台应用的 bundle ID。摄像头和 AI 均可关闭，离座时计时继续。已开启的视觉来源只把可用的头姿数值、在席状态和分类结果写入记录。逐秒样本、片段和手动标签在本机保留 30 天。
@@ -108,7 +122,9 @@ npm run replay -- --dev label '轮次ID' '片段ID' focused
 
 正式版省略 `--dev`。也可用 `--db 文件路径` 指向测试库。输出中 `matchesLive` 表示回放与现场记录逐项一致，`proposedAtSecond` 是拟提醒时刻，`shownReminders` 是实际展示事件。暂停会打断连续证据，缺采样记作未知。标签可选 `focused` 或 `distracted`。
 
-回放中的 `watchedApp` 表示停留规则指定的目标，默认是 Finder（30 秒）。实际使用过的 App 见历史详情，命令行可查看各片段的 `appID`。在回放命令后加上 `--app com.apple.Safari --seconds 45`，可在同一份记录上重算 Safari 停留 45 秒的结果。要试用真实提醒，可用 `FOCUS_ON_WATCH_APP=com.apple.Safari FOCUS_ON_REMINDER_STRATEGY=dwell npm run mac:dev` 启动新轮。规则和策略在每轮开始时固定。此阶段只有持续停留规则，分神预算为 0。
+加上 `--features` 可读每秒生效的完整画像及 `sceneChanges` 画像变更记录。同一秒内的多次手动纠正按顺序保留。
+
+回放中的 `watchedApp` 表示停留规则指定的目标，默认是 Finder（30 秒）。实际使用过的 App 见历史详情，命令行可查看各片段的 `appID`。在回放命令后加上 `--app com.apple.Safari --seconds 45`，可在同一份记录上重算 Safari 停留 45 秒的结果。要试用真实提醒，可用 `FOCUS_ON_WATCH_APP=com.apple.Safari FOCUS_ON_REMINDER_STRATEGY=dwell npm run mac:dev` 启动新轮。规则和策略在每轮开始时固定。新轮次的停留规则先检查高置信画像，命中任一候选场景即可放行。手动收窄场景后，从新画像生效的采样重新累计不再放行的停留。低置信时使用全局规则，旧轮次按原规则回放。标题相关性判定与分神预算属于 1C。
 
 运行 `npm run test:recording` 验证 25 / 5 / 25 分钟的加速记录与回放。在 macOS 上，`npm run mac:dev -- --smoke-test "$(mktemp -d)" --recording-only` 会打开打包应用，用临时数据库验证开始、最小化、暂停、继续和到点结算。
 
