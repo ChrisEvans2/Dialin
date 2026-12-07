@@ -1,6 +1,14 @@
 import AppKit
 import FocusCore
 
+extension FocusSchedule {
+    // Zero minutes is an editable UI state without a runnable native schedule.
+    var isZeroDurationSetup: Bool {
+        !running && startedAt == nil && sessionId == nil && elapsed == 0 &&
+            phases.count == 1 && phases[0].kind == "focus" && phases[0].seconds == 0
+    }
+}
+
 struct MenuBarSnapshot {
     var title: String
     var status: String
@@ -23,7 +31,7 @@ struct MenuBarSnapshot {
         var elapsed = schedule?.elapsed ?? 0
         if schedule?.running == true, let start = schedule?.startedAt { elapsed += max(0, now - start) }
         let total = phases.reduce(0) { $0 + $1.seconds }
-        let finished = elapsed >= total
+        let finished = total > 0 && elapsed >= total
         var index = 0
         while index < phases.count - 1 && elapsed >= phases[index].seconds {
             elapsed -= phases[index].seconds
@@ -63,41 +71,40 @@ struct FocusPopoverPalette {
 final class FocusPopoverView: NSView {
     let statusLabel = NSTextField(labelWithString: "")
     let roundsLabel = NSTextField(labelWithString: "")
-    let taskLabel = NSTextField(labelWithString: "当前任务")
     let titleLabel = NSTextField(wrappingLabelWithString: "")
     let timeLabel = NSTextField(labelWithString: "")
     let durationLabel = NSTextField(labelWithString: "")
     let toggleButton = HoverActionButton(title: "", target: nil, action: nil)
     let resetButton = HoverActionButton(title: "", target: nil, action: nil)
-    private let dot = NSView()
+    let completeButton = HoverActionButton(title: "", target: nil, action: nil)
     private let track = NSView()
     private let fill = NSView()
     var onToggle: (() -> Void)?
     var onReset: (() -> Void)?
+    var onComplete: (() -> Void)?
     override var isFlipped: Bool { true }
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 272, height: 224))
+        super.init(frame: NSRect(x: 0, y: 0, width: 272, height: 184))
         wantsLayer = true
         layer?.cornerRadius = 14
         layer?.borderWidth = 1
         layer?.masksToBounds = true
-        for view in [dot, statusLabel, roundsLabel, taskLabel, titleLabel, timeLabel, durationLabel, track, toggleButton, resetButton] {
+        for view in [titleLabel, timeLabel, durationLabel, statusLabel, roundsLabel, track, toggleButton, resetButton, completeButton] {
             addSubview(view)
         }
         track.addSubview(fill)
-        for view in [dot, track, fill] { view.wantsLayer = true }
-        dot.layer?.cornerRadius = 3
+        for view in [track, fill] { view.wantsLayer = true }
         track.layer?.cornerRadius = 3
         fill.layer?.cornerRadius = 3
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.maximumNumberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail
-        for label in [statusLabel, roundsLabel, taskLabel, durationLabel] { label.font = .systemFont(ofSize: 11, weight: .medium) }
+        for label in [statusLabel, roundsLabel, durationLabel] { label.font = .systemFont(ofSize: 11, weight: .medium) }
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 30, weight: .semibold)
         roundsLabel.alignment = .right
         durationLabel.alignment = .right
-        for button in [toggleButton, resetButton] {
+        for button in [toggleButton, resetButton, completeButton] {
             button.isBordered = false
             button.wantsLayer = true
             button.layer?.cornerRadius = 8
@@ -114,15 +121,19 @@ final class FocusPopoverView: NSView {
         resetButton.imagePosition = .imageOnly
         resetButton.toolTip = "重置整个专注计时，返回第一轮"
         resetButton.setAccessibilityLabel("重置整个专注计时")
-        toggleButton.nextKeyView = resetButton
-        resetButton.nextKeyView = toggleButton
+        completeButton.action = #selector(completeTask)
+        completeButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "完成当前任务")
+        completeButton.imagePosition = .imageOnly
+        completeButton.toolTip = "完成当前任务"
+        completeButton.setAccessibilityLabel("完成当前任务")
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     @objc private func toggle() { onToggle?() }
     @objc private func reset() { onReset?() }
+    @objc private func completeTask() { onComplete?() }
 
-    func render(_ state: MenuBarSnapshot, dark: Bool, busy: Bool) {
+    func render(_ state: MenuBarSnapshot, dark: Bool, busy: Bool, hasTask: Bool) {
         let palette = FocusPopoverPalette(dark: dark)
         let resting = state.isBreak && !state.finished
         let accent = resting ? palette.rest : palette.accent
@@ -133,40 +144,45 @@ final class FocusPopoverView: NSView {
         roundsLabel.stringValue = "第 \(state.round) / \(state.rounds) 轮"
         titleLabel.stringValue = state.title
         titleLabel.toolTip = state.title
-        taskLabel.stringValue = resting ? "休息时间 · 当前任务" : "当前任务"
         timeLabel.stringValue = state.time
         durationLabel.stringValue = "/ \(MenuBarSnapshot.clock(state.duration))"
-        for label in [statusLabel, roundsLabel, taskLabel, durationLabel] { label.textColor = palette.muted }
+        for label in [statusLabel, roundsLabel, durationLabel] { label.textColor = palette.muted }
         titleLabel.textColor = palette.text
         timeLabel.textColor = palette.text
-        dot.layer?.backgroundColor = (state.running ? accent : palette.muted).cgColor
         track.layer?.backgroundColor = palette.line.cgColor
         fill.layer?.backgroundColor = accent.cgColor
         // Match the dial: remaining time shrinks the bar; reset leaves it empty.
-        dot.frame = NSRect(x: 16, y: 21, width: 5, height: 5)
-        statusLabel.frame = NSRect(x: 27, y: 14, width: 120, height: 18)
-        roundsLabel.frame = NSRect(x: 156, y: 14, width: 100, height: 18)
-        taskLabel.frame = NSRect(x: 16, y: 44, width: 240, height: 16)
-        titleLabel.frame = NSRect(x: 16, y: 64, width: 240, height: 38)
-        timeLabel.frame = NSRect(x: 14, y: 106, width: 176, height: 42)
-        durationLabel.frame = NSRect(x: 192, y: 123, width: 64, height: 18)
-        track.frame = NSRect(x: 16, y: 160, width: 240, height: 5)
-        fill.frame = NSRect(x: 0, y: 0, width: 240 * state.progress, height: 5)
-        toggleButton.frame = NSRect(x: 16, y: 182, width: resting ? 240 : 192, height: 32)
-        resetButton.frame = NSRect(x: 216, y: 182, width: 40, height: 32)
-        resetButton.isHidden = resting
-        toggleButton.nextKeyView = resting ? toggleButton : resetButton
+        titleLabel.frame = NSRect(x: 16, y: 12, width: 240, height: 38)
+        timeLabel.frame = NSRect(x: 14, y: 50, width: 176, height: 42)
+        durationLabel.frame = NSRect(x: 192, y: 67, width: 64, height: 18)
+        statusLabel.frame = NSRect(x: 16, y: 94, width: 132, height: 18)
+        roundsLabel.frame = NSRect(x: 156, y: 94, width: 100, height: 18)
+        track.frame = NSRect(x: 16, y: 120, width: 240, height: 5)
+        fill.frame = NSRect(x: 0, y: 0, width: track.bounds.width * state.progress, height: track.bounds.height)
+        resetButton.isHidden = resting || !state.hasSession
+        completeButton.isHidden = resting || !hasTask
+        let secondary = [resetButton, completeButton].filter { !$0.isHidden }
+        let primaryWidth = 240 - CGFloat(secondary.count) * 42
+        toggleButton.frame = NSRect(x: 16, y: 138, width: primaryWidth, height: 32)
+        for (index, button) in secondary.enumerated() {
+            button.frame = NSRect(x: 16 + primaryWidth + 8 + CGFloat(index) * 42, y: 138, width: 34, height: 32)
+        }
+        toggleButton.nextKeyView = secondary.first ?? toggleButton
+        resetButton.nextKeyView = completeButton.isHidden ? toggleButton : completeButton
+        completeButton.nextKeyView = toggleButton
         toggleButton.title = state.actionTitle
         toggleButton.setAccessibilityLabel(state.actionTitle)
         toggleButton.image = NSImage(systemSymbolName: resting ? "forward.end.fill" : state.running ? "pause.fill" : "play.fill", accessibilityDescription: nil)
         toggleButton.contentTintColor = state.running && !resting ? palette.text : palette.onAccent
         toggleButton.layer?.backgroundColor = (state.running && !resting ? palette.soft : accent).cgColor
         toggleButton.layer?.borderColor = (state.running && !resting ? palette.line : accent).cgColor
-        resetButton.contentTintColor = palette.muted
-        resetButton.layer?.backgroundColor = palette.soft.cgColor
-        resetButton.layer?.borderColor = palette.line.cgColor
-        toggleButton.isEnabled = !busy
-        resetButton.isEnabled = state.hasSession && !busy
-        resetButton.alphaValue = resetButton.isEnabled ? 1 : 0.4
+        for button in [resetButton, completeButton] {
+            button.contentTintColor = palette.muted
+            button.layer?.backgroundColor = palette.canvas.cgColor
+            button.layer?.borderColor = palette.line.cgColor
+        }
+        toggleButton.isEnabled = !busy && state.duration > 0
+        resetButton.isEnabled = !resetButton.isHidden && !busy
+        completeButton.isEnabled = !completeButton.isHidden && !busy
     }
 }

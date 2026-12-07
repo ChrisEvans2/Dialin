@@ -28,7 +28,7 @@ extension AppDelegate {
         let foregroundPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let keyWindow = NSApp.keyWindow
         let hover = menuBar.hoverWindow!
-        try require(hover.frame.size == NSSize(width: 272, height: 224) &&
+        try require(hover.frame.size == NSSize(width: 272, height: 184) &&
                     hover.styleMask.contains(.nonactivatingPanel) && !hover.canBecomeKey && !hover.canBecomeMain &&
                     !hover.hidesOnDeactivate && hover.collectionBehavior.contains(.canJoinAllSpaces) &&
                     hover.collectionBehavior.contains(.fullScreenAuxiliary),
@@ -83,6 +83,15 @@ extension AppDelegate {
                     menuBar.snapshot.progress == 0 && !menuBar.panel.resetButton.isEnabled && menuBar.panel.toggleButton.title == "开始专注",
                     "Reset clears the entire session and returns to the first round without deleting the task")
 
+        _ = try await webView.evaluateJavaScript("document.querySelector('[role=slider]').dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true}))")
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try require(menuBar.snapshot.remaining == 0 && !menuBar.panel.toggleButton.isEnabled && menuBar.panel.completeButton.isEnabled,
+                    "The zero-minute setup keeps the current task and disables Start")
+        for _ in 0..<5 {
+            _ = try await webView.evaluateJavaScript("document.querySelector('[role=slider]').dispatchEvent(new KeyboardEvent('keydown', {key: 'PageUp', bubbles: true}))")
+            try await Task.sleep(nanoseconds: 60_000_000)
+        }
+
         // Enter a real break through the bundled UI, then click the native action.
         _ = try await webView.evaluateJavaScript("""
         (() => {
@@ -99,7 +108,7 @@ extension AppDelegate {
         try await Task.sleep(nanoseconds: 350_000_000)
         menuBar.refresh()
         try require(menuBar.snapshot.isBreak && menuBar.panel.toggleButton.title == "跳过休息" &&
-                    menuBar.panel.resetButton.isHidden && menuBar.panel.durationLabel.stringValue == "/ 05:00",
+                    menuBar.panel.resetButton.isHidden && menuBar.panel.completeButton.isHidden && menuBar.panel.durationLabel.stringValue == "/ 05:00",
                     "During rest the native popover shows break duration and only Skip Rest")
         menuBar.panel.toggleButton.performClick(nil)
         try await Task.sleep(nanoseconds: 350_000_000)
@@ -118,18 +127,18 @@ extension AppDelegate {
             let nativeRest = palette.rest.usingColorSpace(.sRGB)!
             let nativeHex = String(format: "#%02x%02x%02x", Int(round(nativeRest.redComponent * 255)), Int(round(nativeRest.greenComponent * 255)), Int(round(nativeRest.blueComponent * 255)))
             try require(cssRest == nativeHex, "Native rest palette exactly matches the current \(theme) --orange token")
-            menuBar.panel.render(rest, dark: theme == "dark", busy: false)
+            menuBar.panel.render(rest, dark: theme == "dark", busy: false, hasTask: true)
             try require(menuBar.panel.toggleButton.layer?.backgroundColor == palette.rest.cgColor &&
                         menuBar.panel.toggleButton.title == "跳过休息" && menuBar.panel.resetButton.isHidden,
                         "Rest uses the themed accent even while running and hides Reset")
             try savePopoverImage(directory: directory, name: "popover-\(theme)-rest")
             let screenshotState = MenuBarSnapshot(title: "整理周末的出行清单", status: "专注中", remaining: 1153, duration: 1500,
                 round: 2, rounds: 4, running: true, hasSession: true, finished: false, isBreak: false, progress: 1153.0 / 1500)
-            menuBar.panel.render(screenshotState, dark: theme == "dark", busy: false)
+            menuBar.panel.render(screenshotState, dark: theme == "dark", busy: false, hasTask: true)
             try savePopoverImage(directory: directory, name: "popover-\(theme)-running")
             var paused = screenshotState
             paused.running = false; paused.status = "已暂停"
-            menuBar.panel.render(paused, dark: theme == "dark", busy: false)
+            menuBar.panel.render(paused, dark: theme == "dark", busy: false, hasTask: true)
             try savePopoverImage(directory: directory, name: "popover-\(theme)-paused")
         }
         menuBar.refresh()

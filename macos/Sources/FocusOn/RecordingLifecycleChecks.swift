@@ -11,7 +11,7 @@ func checkRecordingPresentation(require: (Bool, String) throws -> Void) throws {
     var time = 0.0, wallCorrection = 0.0, foreground = "test.watched"
     let manager = FocusSessionManager(epochTime: { time + wallCorrection }, uptime: { time }, automaticTicks: false)
     let recorder = try SessionRecording(url: url, rules: RecordingRules(watchedApp: foreground, strategy: .dwell),
-                                        foregroundApp: { foreground }) { _, _ in }
+                                        sampleDesktop: { _ in (foreground, nil) }) { _, _ in }
     manager.recording = recorder
     defer { manager.shutdown() }
     let phases = [FocusPhase(kind: "focus", seconds: 90)]
@@ -45,6 +45,58 @@ func checkRecordingPresentation(require: (Bool, String) throws -> Void) throws {
     wallCorrection = -36
     manager.tick()
     try require(!recorder.pilotPet.visible, "Rolling the clock back into a break dismisses the focus reminder")
+}
+
+@MainActor
+func checkDesktopPetPresentation(require: (Bool, String) throws -> Void) async throws {
+    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+    var time = 0.0, domain = "reddit.com"
+    let manager = FocusSessionManager(epochTime: { time }, uptime: { time }, automaticTicks: false)
+    let recorder = try SessionRecording(url: scratch.appendingPathComponent("desktop.sqlite3"), rules: RecordingRules(),
+        sampleDesktop: { _ in
+            var desktop = DesktopFeatures()
+            desktop.domainStatus = .available
+            desktop.domain = domain
+            return ("com.apple.Safari", desktop)
+        }) { _, _ in }
+    manager.recording = recorder
+    defer { manager.shutdown() }
+    let phases = [FocusPhase(kind: "focus", seconds: 121), FocusPhase(kind: "break", seconds: 3), FocusPhase(kind: "focus", seconds: 180)]
+    let schedule = FocusSchedule(running: true, startedAt: 0, elapsed: 0, phases: phases, monitoring: false, sessionId: "desktop")
+    var events: [String] = []
+    manager.onDistraction = { id, _, _ in events.append(id) }
+    manager.synchronize(schedule)
+    recorder.coordinator.nextRules = RecordingRules(strongSeconds: 15, strategy: .desktop)
+    func advance(_ seconds: ClosedRange<Int>) {
+        for second in seconds { time = Double(second); manager.tick() }
+    }
+    advance(1...119)
+    try require(recorder.coordinator.proposedBudgetID != nil && !recorder.pilotPet.visible && events.isEmpty,
+                "Shadow mode records a weak-budget candidate without presenting a pet")
+    advance(120...243)
+    manager.tick()
+    try require(recorder.pilotPet.visible && recorder.pilotPet.gentle && !recorder.pilotPet.panels.isEmpty &&
+                recorder.pilotPet.panels.allSatisfy { $0.ignoresMouseEvents && !$0.canBecomeKey } && events.isEmpty,
+                "The next phase shows one nonactivating budget expression without counting a strong distraction")
+    let gentlePanels = recorder.pilotPet.panels
+    for _ in 0..<50 where !recorder.pilotPet.panels.isEmpty {
+        try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    try require(!recorder.pilotPet.visible && recorder.pilotPet.panels.isEmpty && gentlePanels.allSatisfy { !$0.isVisible },
+                "The budget expression leaves the screen and releases its panels at its dismissal deadline")
+    domain = "tiktok.com"
+    advance(244...261)
+    manager.tick()
+    try require(recorder.pilotPet.visible && !recorder.pilotPet.gentle && !manager.reminder.visible && events.count == 1,
+                "Sustained restricted desktop use shows one strong reminder after the budget expression")
+    domain = "work.example"
+    advance(262...262)
+    let saved = try recorder.store.recording("desktop#2")
+    let shadow = try recorder.store.recording("desktop#0")
+    try require(!recorder.pilotPet.visible && shadow.reminders.isEmpty && saved.reminders.map(\.second) == [119, 135] &&
+                saved.reminders.first?.id == "desktop#2/budget-119" && saved.reminders.last?.id == events.first,
+                "Allowed activity dismisses the pet and SQLite distinguishes the actual expression and strong reminder")
 }
 
 extension AppDelegate {
@@ -82,8 +134,8 @@ extension AppDelegate {
                     completed.segments.contains { $0.reason == "missing-samples" } && replay == completed.segments,
                     "The finished round retains its real samples and replays its unobserved gap")
         _ = try await webView.evaluateJavaScript("document.querySelector('.history-toggle').click()")
-        let history = try await recordingUIShows("document.querySelector('.home-page.page-inactive') && document.querySelectorAll('.chart-day').length === 7")
-        try require(history, "The footer opens the dated seven-day history in the bundled app")
+        let history = try await recordingUIShows("document.querySelector('.home-page').hidden && document.querySelectorAll('.chart-day').length === 7")
+        try require(history, "The toolbar opens the dated seven-day history in the bundled app")
         _ = try await webView.evaluateJavaScript("document.querySelector('.history-total').click()")
         let detail = try await recordingUIShows("""
             !!document.querySelector('.usage-rows [title="com.focuson.fixture"]') &&
@@ -93,12 +145,12 @@ extension AppDelegate {
         _ = try await webView.evaluateJavaScript("document.querySelector('[aria-label=返回任务历史]').click()")
         let returned = try await recordingUIShows("document.activeElement === document.querySelector('.history-total')")
         try require(returned, "Left returns to the chosen day and restores focus to its duration")
-        _ = try await webView.evaluateJavaScript("document.querySelector('.history-return').click()")
+        _ = try await webView.evaluateJavaScript("document.querySelector('.history-toggle').click()")
         let home = try await recordingUIShows("""
-            !document.querySelector('.history-page') && document.activeElement === document.querySelector('.history-toggle') &&
+            !document.querySelector('#task-history') && document.activeElement === document.querySelector('.history-toggle') &&
             JSON.parse(localStorage.getItem('focus-on.v1')).stats.count === 1
             """)
-        try require(home, "Up returns to the timer without settling a second time")
+        try require(home, "The toolbar returns to the timer without settling a second time")
     }
 
     @MainActor

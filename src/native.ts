@@ -3,6 +3,7 @@ import type { Profile } from './scenes/model';
 import type { SceneSettingsData } from './scenes/SceneSettings';
 import { makePlan } from './session';
 import type { Session } from './session';
+import type { Task } from './store';
 
 type MonitorStatus = { code: string; message: string };
 declare global {
@@ -30,8 +31,11 @@ export function useNativeDistractions(onDistraction: (event: DistractionEvent) =
   }, [onDistraction]);
 }
 export function useNativeMonitoring(session: (Session & { taskId?: string | null }) | null,
-  onPause: (at?: number, sessionId?: string) => void, taskTitle: string, minutes: number,
-  sceneProfile: Profile | null, subtaskId: string | null, settings: SceneSettingsData | null) {
+  onPause: (at?: number, sessionId?: string) => void, task: Task | undefined, minutes: number,
+  sceneProfile: Profile | null, settings: SceneSettingsData | null) {
+  const taskTitle = task?.title ?? '';
+  const currentTaskID = task?.id ?? null;
+  const subtaskId = task?.subtasks?.find(s => !s.done)?.id ?? null;
   const [enabled, setEnabled] = useState(() => {
     try { return localStorage.getItem('focus-on.camera') !== 'off'; } catch { return true; }
   });
@@ -75,7 +79,7 @@ export function useNativeMonitoring(session: (Session & { taskId?: string | null
   }, [onPause]);
   useEffect(() => {
     if (!isNative()) return;
-    nativeCommand('sync', { taskTitle, semanticEnabled: aiEnabled, schedule: {
+    nativeCommand('sync', { taskTitle, currentTaskID, semanticEnabled: aiEnabled, schedule: {
       sessionId: session?.id ?? null,
       taskId: session?.taskId ?? null,
       subtaskId: session?.taskId ? subtaskId : null,
@@ -86,7 +90,7 @@ export function useNativeMonitoring(session: (Session & { taskId?: string | null
       phases: makePlan(session?.minutes ?? minutes),
       monitoring: enabled,
     } });
-  }, [session, enabled, aiEnabled, taskTitle, minutes, subtaskId, sceneProfile]);
+  }, [session, enabled, aiEnabled, taskTitle, currentTaskID, minutes, subtaskId, sceneProfile]);
   const changeEnabled = (value: boolean) => {
     setEnabled(value);
     try { localStorage.setItem('focus-on.camera', value ? 'on' : 'off'); } catch { /* still works this session */ }

@@ -57,12 +57,14 @@ class PetCompanionView: NSView {
     var time: Double = 0
     var theme: PetTheme = .light { didSet { needsDisplay = true } }
     var returning = false
+    var gentle = false
     var reducedMotion = false
     override var isOpaque: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        let pose = PetPose.at(time, reducedMotion: reducedMotion, returning: returning)
+        var pose = PetPose.at(time, reducedMotion: reducedMotion, returning: returning)
+        if gentle { pose.openness *= 0.42 }
         let canvas = NSRect(x: 0, y: 0, width: 192, height: 180)
         let scale = min(bounds.width / canvas.width, bounds.height / canvas.height)
         NSGraphicsContext.saveGraphicsState()

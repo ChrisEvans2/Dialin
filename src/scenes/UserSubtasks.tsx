@@ -1,13 +1,12 @@
 import { useState } from 'react';
-import { CaretRight, Plus, X } from '@phosphor-icons/react';
+import { Plus, X } from '@phosphor-icons/react';
 import type { UserSubtask } from '../store';
 
 export function UserSubtasks({ items, add, toggle, remove }: {
   items: UserSubtask[]; add: (name: string) => void; toggle: (id: string) => void; remove: (id: string) => void;
 }) {
   const [draft, setDraft] = useState('');
-  return <details className="user-subtasks">
-    <summary><CaretRight size={12} weight="bold" className="subtasks-chevron" aria-hidden="true" /><span>子任务</span>{items.length > 0 && <small className="subtasks-count">{items.filter(s => s.done).length}/{items.length}</small>}</summary>
+  return <div className="user-subtasks">
     <div className="subtasks-body">
       {items.length > 0 && <div className="subtask-list">{items.map(s => <div key={s.id} className="subtask-row">
         <label className="subtask-item">
@@ -23,5 +22,5 @@ export function UserSubtasks({ items, add, toggle, remove }: {
           onKeyDown={e => { if (e.nativeEvent.isComposing && e.key === 'Enter') e.preventDefault(); }} />
       </form>
     </div>
-  </details>;
+  </div>;
 }

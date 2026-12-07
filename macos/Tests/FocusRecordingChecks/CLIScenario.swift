@@ -1,4 +1,5 @@
 import FocusCore
+import FocusRecording
 import FocusStorage
 import Foundation
 import SQLite3
@@ -59,7 +60,7 @@ func checkReplayCLI() throws {
         let saved = try fixture.onlyRound()
         try require(saved.labels.count == 1 && saved.labels[0].segmentID == segment.id && saved.labels[0].value == "focused",
                     "Manual CLI labels did not persist against the selected segment")
-        let report = try decoder.decode(CLIReport.self, from: invokeReplay(["replay", id, "--rule", RecordingRules.currentVersion, "--features"], database: database))
+        let report = try decoder.decode(CLIReport.self, from: invokeReplay(["replay", id, "--rule", saved.round.rules.version, "--features"], database: database))
         try require(report.roundID == id && report.rules == saved.round.rules && report.matchesLive == true,
                     "CLI replay did not match the stored rule version")
         try require(report.sampleCount == 35 && report.coveredSeconds == 35 && report.budgetSeconds == 0,
@@ -74,6 +75,32 @@ func checkReplayCLI() throws {
                     alternate.sceneChanges == nil && alternate.matchesLive == nil,
                     "CLI overrides did not perform an independent replay or unexpectedly exported features")
         try require(try fixture.onlyRound().segments == saved.segments, "An offline rule comparison changed the live archive")
+    }
+}
+
+func checkDesktopReplayCLI() throws {
+    try withTemporaryDatabase { database in
+        let store = try RecordingStore(url: database)
+        let rules = RecordingRules(strongSeconds: 20, switchThreshold: 3)
+        let coordinator = RecordingCoordinator(store: store, rules: rules) { _ in
+            var desktop = DesktopFeatures()
+            desktop.domain = "reddit.com"
+            desktop.domainStatus = .available
+            return ("com.apple.Safari", desktop)
+        }
+        let schedule = FocusSchedule(running: true, startedAt: 0, elapsed: 0, phases: [.init(kind: "focus", seconds: 121)],
+                                     monitoring: false, sessionId: "budget-cli")
+        for second in 0...121 { try coordinator.update(schedule: schedule, at: Double(second), uptime: Double(second)) }
+        let report = try invokeReplay(["replay", "budget-cli#0", "--features"], database: database)
+        let json = try JSONSerialization.jsonObject(with: report) as? [String: Any]
+        let features = json?["features"] as? [[String: Any]]
+        let segment = (json?["segments"] as? [[String: Any]])?.first
+        let notice = (segment?["budgetNotices"] as? [[String: Any]])?.first
+        let contributions = notice?["contributions"] as? [[String: Any]]
+        try require(json?["matchesLive"] as? Bool == true && json?["budgetSeconds"] as? Double == 60.5 &&
+                    (features?.last?["windows"] as? [String: Any])?["weakBudget60"] as? Double == 30 &&
+                    notice?["id"] as? String == "budget-119" && contributions?.first?["segmentID"] as? String == "s0" &&
+                    contributions?.first?["seconds"] as? Double == 60, "CLI lost fractional credits, rolling windows or contributing segments")
     }
 }
 

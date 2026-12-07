@@ -5,7 +5,10 @@ import FocusCore
 public struct ContextValue {
     public let status: SignalStatus
     public let value: String?
-    public init(status: SignalStatus, value: String? = nil) { self.status = status; self.value = value }
+    public let tabTitle: String?
+    public init(status: SignalStatus, value: String? = nil, tabTitle: String? = nil) {
+        self.status = status; self.value = value; self.tabTitle = tabTitle
+    }
 }
 
 enum WindowContext {
@@ -36,20 +39,31 @@ enum WindowContext {
         }
     }
 
-    static func domain(pid: pid_t, appID: String, ask: Bool, valid: () -> Bool) -> ContextValue {
+    static func domain(pid: pid_t, appID: String, ask: Bool, includeTitle: Bool, valid: () -> Bool) -> ContextValue {
         guard valid(), browsers.contains(appID) else { return ContextValue(status: .unavailable) }
         guard automationStatus(appID, ask: ask) == noErr else { return ContextValue(status: .denied) }
         guard valid(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return ContextValue(status: .unavailable) }
-        let expression = appID == "com.apple.Safari" ? "URL of current tab of front window" : "URL of active tab of front window"
+        let safari = appID == "com.apple.Safari"
+        let tab = safari ? "current tab" : "active tab"
+        let readTitle = includeTitle && AXIsProcessTrusted()
+        let caption = readTitle ? """
+            set tabCaption to \(safari ? "name" : "title") of sampledTab
+            if (URL of sampledTab) is not tabAddress then return ""
+            """ : ""
         // Both the target and the command come from the two fixed browser adapters above.
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         let script = """
         use framework "Foundation"
         if application id "\(appID)" is not running then return ""
-        with timeout of 1 seconds
-            tell application id "\(appID)" to set tabAddress to \(expression)
-        end timeout
+        set tabCaption to ""
+        tell application id "\(appID)"
+            with timeout of 1 seconds
+                set sampledTab to \(tab) of front window
+                set tabAddress to URL of sampledTab
+                \(caption)
+            end timeout
+        end tell
         set parts to current application's NSURLComponents's componentsWithString:tabAddress
         if parts is missing value then return ""
         set webScheme to parts's |scheme|()
@@ -59,7 +73,7 @@ enum WindowContext {
         if domainName is missing value then return ""
         set hostname to domainName as text
         if hostname contains ":" and hostname does not start with "[" then set hostname to "[" & hostname & "]"
-        return (webScheme as text) & "://" & hostname
+        return (webScheme as text) & "://" & hostname & linefeed & tabCaption
         """
         process.arguments = ["-e", script]
         process.standardOutput = pipe
@@ -68,9 +82,11 @@ enum WindowContext {
         do { try process.run() } catch { return ContextValue(status: .unavailable) }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        guard process.terminationStatus == 0, let address = String(data: data, encoding: .utf8),
-              let host = DesktopPrivacy.domain(from: address.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard valid(), process.terminationStatus == 0, let output = String(data: data, encoding: .utf8),
+              let newline = output.firstIndex(of: "\n"), let host = DesktopPrivacy.domain(from: String(output[..<newline]))
         else { return ContextValue(status: .unavailable) }
-        return ContextValue(status: .available, value: host)
+        let title = readTitle && AXIsProcessTrusted()
+            ? DesktopPrivacy.title(String(output[output.index(after: newline)...]), appID: appID) : nil
+        return ContextValue(status: .available, value: host, tabTitle: title)
     }
 }

@@ -50,6 +50,7 @@ const settings = {
   revision: 1, privacy: 'standard', textHost: 'text.example.test', cameraHost: 'camera.example.test',
   cameraToken: 'test-destination', cameraAuthorized: false,
   desktop: { input: false, title: false, domain: false }, statuses: {} as Record<string, string>,
+  attention: { pet: false, strongSeconds: 30, switchThreshold: 4, allowed: [] as string[], blocked: [] as string[] },
 };
 
 async function mount(page: Page, handshake = true) {
@@ -110,7 +111,21 @@ async function startTask(page: Page, title: string) {
   return findPlanRequest(page, title);
 }
 
+async function openTaskOptions(page: Page) {
+  const options = page.getByRole('button', { name: '任务选项', exact: true });
+  if (await options.isVisible() && await options.getAttribute('aria-expanded') === 'false') await options.click();
+}
+
+async function openScenes(page: Page) {
+  await openTaskOptions(page);
+  const scene = page.getByRole('button', { name: /^场景/ });
+  if (await scene.getAttribute('aria-expanded') === 'false') await scene.click();
+}
+
+const subtaskToggle = (page: Page) => page.getByRole('button', { name: /^子任务/ });
+
 async function queueTask(page: Page, title: string) {
+  await openTaskOptions(page);
   const input = page.getByLabel('添加下一个任务');
   await input.fill(title);
   await input.press('Enter');
@@ -132,6 +147,7 @@ const removeScene = (page: Page, name: string) => page.getByRole('button', { nam
 const selectScene = (page: Page) => page.getByRole('combobox', { name: '调整场景（可选）' });
 
 async function expectScenarios(page: Page, names: string[]) {
+  await openScenes(page);
   await expect(page.getByRole('button', { name: /^移除场景：/ })).toHaveCount(names.length);
   for (const name of names) await expect(removeScene(page, name)).toBeVisible();
 }
@@ -160,9 +176,12 @@ for (const entry of ['Enter', 'draft start'] as const) {
     await expect.poll(() => schedule(page)).toMatchObject({ ...round, sceneProfile: ragProfile });
     expect((await schedule(page))?.subtaskId ?? null).toBeNull();
     await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '下一项 整理收据', exact: true })).toBeDisabled();
+    await expect(page.getByRole('region', { name: '接下来要做的任务' })).toBeHidden();
+    await page.getByRole('button', { name: '待办队列' }).click();
     await expect(page.getByRole('button', { name: '整理收据', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /完成子任务/ })).toHaveCount(0);
-    await page.locator('summary').filter({ hasText: '子任务' }).click();
+    await subtaskToggle(page).click();
     await expect(page.getByRole('region', { name: '任务列表' }).getByRole('checkbox')).toHaveCount(0);
     expect((await savedState(page)).tasks).toEqual(queue);
     expect((await messages(page, 'scenePlan')).map(m => m.taskID)).toEqual([request.taskID, queued.taskID]);
@@ -176,6 +195,7 @@ test('removing and choosing a candidate update the active round before either wr
   await sendProfile(page, request);
   await expect.poll(() => schedule(page)).toMatchObject({ sceneProfile: ragProfile });
 
+  await openScenes(page);
   await removeScene(page, lesson.name).click();
   await expectScenarios(page, [reading.name, coding.name]);
   await expect.poll(() => schedule(page)).toMatchObject({ ...round, sceneProfile: { scenarios: [reading, coding] } });
@@ -206,6 +226,7 @@ test('a late model reply cannot replace a manual choice for this task or a queue
 
   const manual = '纸笔书写';
   await expect(removeScene(page, manual)).toHaveCount(0);
+  await openScenes(page);
   await selectScene(page).selectOption(manual);
   await expectScenarios(page, [manual]);
   await expect.poll(() => schedule(page)).toMatchObject({ ...round, sceneProfile: { scenarios: [{ name: manual }] } });
@@ -234,6 +255,7 @@ test('a pending model request preserves a restored deletion while the user adds 
   await sendProfile(page, first);
   await expect.poll(() => schedule(page)).toMatchObject({ ...round, sceneProfile: ragProfile });
   expect((await messages(page, 'sync')).some(exemptsCourseSite)).toBe(true);
+  await openScenes(page);
   await removeScene(page, lesson.name).click();
   const [correction] = await messages(page, 'correctScene');
   const reduced = { ...ragProfile, scenarios: [reading, coding] };
@@ -251,7 +273,7 @@ test('a pending model request preserves a restored deletion while the user adds 
   await expect.poll(() => schedule(page)).toMatchObject({ ...round, sceneProfile: reduced });
 
   const note = '看课时核对这段讲解的出处';
-  await page.locator('summary').filter({ hasText: '子任务' }).click();
+  await subtaskToggle(page).click();
   const input = page.getByRole('textbox', { name: '添加子任务' });
   await input.fill(note);
   await input.press('Enter');
@@ -259,6 +281,7 @@ test('a pending model request preserves a restored deletion while the user adds 
   const refreshed = (await messages(page, 'scenePlan'))[1];
   expect(refreshed).toMatchObject({ taskID: first.taskID, subtasks: [note] });
   expect(refreshed.requestID).not.toBe(restored.requestID);
+  await openScenes(page);
   await expect(removeScene(page, lesson.name)).toHaveCount(0);
 
   const pending = { theme: '等待手写备注的分析', confidence: 0.7, scenarios: [reading] };
@@ -292,6 +315,7 @@ test('a same-name correction writes once and the peer reads its own base candida
   const archive = { ...ragProfile, theme: '核对归档扫描件', scenarios: [scan, coding] };
   await sendProfile(page, first, interview);
   await expect.poll(() => schedule(page)).toMatchObject({ ...firstRound, sceneProfile: interview });
+  await openScenes(page);
   await selectScene(page).selectOption(listen.name);
   const writes = await messages(page, 'correctScene');
   expect(writes).toMatchObject([{ taskID: first.taskID, subtasks: [notes[0]], action: 'select', name: listen.name }]);
@@ -328,6 +352,7 @@ test('a failed correction write keeps the effective profile and the running time
   const round = await runningRound(page, request.taskID);
   await sendProfile(page, request);
   await expect.poll(() => schedule(page)).toMatchObject({ sceneProfile: ragProfile });
+  await openScenes(page);
   await removeScene(page, lesson.name).click();
   const [correction] = await messages(page, 'correctScene');
   expect(correction).toMatchObject({ taskID: request.taskID, action: 'remove', name: lesson.name });
@@ -345,7 +370,8 @@ test('only user-written subtasks supply context and checking them preserves the 
   const first = await startTask(page, title);
   const round = await runningRound(page, first.taskID);
   const titles = ['拿自己的段落试一次检索', '核对漏掉的两个出处'];
-  const details = page.locator('summary').filter({ hasText: '子任务' });
+  const details = subtaskToggle(page);
+  await openTaskOptions(page);
   await details.click();
   const input = page.getByRole('textbox', { name: '添加子任务' });
   for (const text of titles) {
@@ -379,11 +405,16 @@ test('only user-written subtasks supply context and checking them preserves the 
     { taskID: first.taskID, profile: contextual });
   await page.reload();
   await expect.poll(() => schedule(page)).toMatchObject({ ...round, sceneProfile: contextual });
+  const nextStep = page.locator('.next-step').getByRole('checkbox', { name: titles[1], exact: true });
+  await expect(nextStep).toBeVisible();
+  const restoredRequests = await messages(page, 'scenePlan');
+  await nextStep.press('Space');
+  await expect(page.locator('.next-step')).toBeHidden();
+  await expect(page.getByRole('button', { name: '暂停任务' })).toBeFocused();
+  await openTaskOptions(page);
   await details.click();
   await expect(firstCheck).toBeChecked();
   const secondCheck = page.getByRole('checkbox', { name: titles[1], exact: true });
-  const restoredRequests = await messages(page, 'scenePlan');
-  await secondCheck.check();
   await expect(secondCheck).toBeChecked();
   await expect.poll(() => schedule(page)).toMatchObject({ ...round, sceneProfile: contextual });
   expect(await messages(page, 'scenePlan')).toEqual(restoredRequests);
@@ -399,21 +430,45 @@ test('only user-written subtasks supply context and checking them preserves the 
   expect(history[0].focusSeconds).toBeCloseTo(history[0].completedAt / 1000 - round.startedAt!, 2);
 });
 
+test('desktop policy settings send per-phase thresholds and explicit normalized lists', async ({ page }) => {
+  await mount(page);
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('tab', { name: '桌面信号' }).click();
+  await page.getByText('桌面提醒规则', { exact: true }).click();
+  await page.getByRole('switch', { name: '桌面宠物提醒' }).click();
+  expect(await messages(page, 'setAttentionRules')).toContainEqual({ command: 'setAttentionRules', pet: true });
+  await publishSettings(page, { attention: { ...settings.attention, pet: true } });
+  await page.getByLabel('两分钟内灰黑名单切换').selectOption('3');
+  expect(await messages(page, 'setAttentionRules')).toContainEqual({ command: 'setAttentionRules', switchThreshold: 3 });
+  const save = page.getByRole('button', { name: '保存名单' });
+  await page.getByLabel('始终允许').fill('https://example.test/private');
+  await save.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  expect(await messages(page, 'setActivityLists')).toHaveLength(0);
+  await page.getByLabel('始终允许').fill('Docs.Example\nDocs.Example');
+  await page.getByLabel('始终限制').fill('COM.Example.App');
+  await save.click();
+  expect(await messages(page, 'setActivityLists')).toEqual([{ command: 'setActivityLists', allowed: ['docs.example'], blocked: ['com.example.app'] }]);
+  await publishSettings(page, { attention: { ...settings.attention, allowed: ['docs.example'], blocked: ['com.example.app'] } });
+  await expect(save).toBeDisabled();
+});
+
 test('permission settings and camera activity show the approved destination and local downgrade', async ({ page }) => {
   await mount(page);
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByText('桌面信号与任务画像', { exact: true }).click();
+  await page.getByRole('tab', { name: '桌面信号' }).click();
   const desktop = page.getByRole('switch', { name: '键鼠活动计数' });
   const camera = page.getByRole('switch', { name: 'AI 摄像头识别' });
   await expect(desktop).not.toBeChecked();
-  await expect(camera).not.toBeChecked();
   await expect(page.getByText(/任务名.*text\.example\.test/)).toBeVisible();
-  await expect(page.getByText(/允许发送抽样画面至 camera\.example\.test/)).toBeVisible();
   await desktop.click();
   expect(await messages(page, 'setDesktopSignal')).toContainEqual({ command: 'setDesktopSignal', source: 'input', enabled: true });
   await publishSettings(page, { desktop: { input: true, title: false, domain: false }, statuses: { input: 'denied' } });
   await expect(desktop).toBeChecked();
   await expect(page.getByText('未获授权', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: '专注提醒' }).click();
+  await expect(camera).not.toBeChecked();
+  await expect(page.getByText(/允许发送抽样画面至 camera\.example\.test/)).toBeVisible();
   await camera.click();
   expect(await messages(page, 'setCameraConsent')).toContainEqual({ command: 'setCameraConsent', enabled: true, token: settings.cameraToken });
   await publishSettings(page, { cameraAuthorized: true });
@@ -429,15 +484,19 @@ test('permission settings and camera activity show the approved destination and 
   await page.getByRole('button', { name: '关闭历史任务' }).click();
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await expect(page.getByRole('dialog').getByText(hostNotice)).toBeVisible();
+  await page.getByRole('tab', { name: '桌面信号' }).click();
   await page.getByLabel('文本隐私').selectOption('local');
   expect(await messages(page, 'setTextPrivacy')).toContainEqual({ command: 'setTextPrivacy', privacy: 'local' });
   await publishSettings(page, { revision: 2, privacy: 'local' });
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('focus-native-camera-transfer', { detail: { host: '' } })));
+  await page.getByRole('tab', { name: '专注提醒' }).click();
   await expect(camera).toBeDisabled();
   await expect(camera).not.toBeChecked();
   await expect(active).toHaveCount(0);
+  await page.getByRole('tab', { name: '桌面信号' }).click();
   await page.getByLabel('文本隐私').selectOption('enhanced');
   await publishSettings(page, { revision: 3, privacy: 'enhanced' });
+  await page.getByRole('tab', { name: '专注提醒' }).click();
   await expect(camera).toBeEnabled();
   await expect(camera).not.toBeChecked();
 });
@@ -485,7 +544,7 @@ for (const invalid of [
     const fallback = (await schedule(page))!.sceneProfile!;
     await sendProfile(page, request, invalid.profile, invalid.source);
     await page.getByRole('button', { name: '设置', exact: true }).click();
-    await page.getByText('桌面信号与任务画像', { exact: true }).click();
+    await page.getByRole('tab', { name: '桌面信号' }).click();
     await page.getByRole('button', { name: '重读模型配置' }).click();
     expect(await messages(page, 'retryAI')).toHaveLength(1);
     expect((await schedule(page))!.sceneProfile).toEqual(fallback);
@@ -537,10 +596,12 @@ test('an empty manual choice can resume analysis without selecting a scene or re
   const empty = { theme: title, confidence: 0, scenarios: [] };
   const preference = { removed: ['通用'], selection: [] };
   await sendProfile(page, original, empty, 'manual', { base: empty, preference });
+  await openScenes(page);
   await expect(page.getByText('已清空场景，使用全局规则')).toBeVisible();
   await expect(selectScene(page)).toHaveValue('');
   await page.getByRole('button', { name: '开始任务', exact: true }).click();
   const round = await runningRound(page, 'current');
+  await openScenes(page);
   const resume = page.getByRole('button', { name: '恢复自动分析' });
   await resume.click();
   const [first] = await messages(page, 'correctScene');
@@ -591,14 +652,17 @@ for (const outcome of ['success', 'storage-error']) {
     for (const request of await messages(page, 'scenePlan')) {
       await sendProfile(page, request, empty, 'manual', { base: empty, preference: { removed: ['通用'], selection: [] } });
     }
+    await openScenes(page);
     await page.getByRole('button', { name: '恢复自动分析' }).click();
     let [write] = await messages(page, 'correctScene');
     await page.getByRole('button', { name: '完成任务：' + title }).click();
     if (outcome === 'storage-error') {
       await sendProfile(page, write, empty, 'storage-error');
+      await openScenes(page);
       await expect(page.getByText('画像未能保存到本机')).toBeVisible();
       expect(await messages(page, 'scenePlan')).toHaveLength(2);
-      await page.getByRole('button', { name: '恢复自动分析' }).click();
+      await openScenes(page);
+    await page.getByRole('button', { name: '恢复自动分析' }).click();
       write = (await messages(page, 'correctScene'))[1];
       expect(write.taskID).toBe('乙');
     }
@@ -619,6 +683,7 @@ test('offline deletions and manual selection persist across reloads and new same
   await page.getByRole('button', { name: '开始任务', exact: true }).click();
   await expectScenarios(page, [lesson.name, reading.name, coding.name]);
   await queueTask(page, title);
+  await openScenes(page);
   await removeScene(page, lesson.name).click();
   await expectScenarios(page, [reading.name, coding.name]);
   await page.reload();
@@ -663,6 +728,7 @@ test('deleting a pending candidate keeps both same-name tasks subscribed to thei
   await expect.poll(() => schedule(page)).toMatchObject({ ...round, sceneProfile: firstPending });
   const beforeRemoval = (await messages(page, 'sync')).length;
   const progress = page.getByRole('status').filter({ hasText: '正在分析场景' });
+  await openScenes(page);
   await removeScene(page, lesson.name).click();
   await expectScenarios(page, [reading.name]);
   await expect(progress).toBeVisible();
@@ -699,7 +765,8 @@ test('removing a user subtask updates the list, persists across reload, and keep
   await mount(page);
   const first = await startTask(page, '学 RAG');
   const round = await runningRound(page, first.taskID);
-  const summary = page.locator('summary').filter({ hasText: '子任务' });
+  const summary = subtaskToggle(page);
+  await openTaskOptions(page);
   await summary.click();
   const input = page.getByRole('textbox', { name: '添加子任务' });
   for (const text of ['通读论文', '复现示例']) {
@@ -716,6 +783,7 @@ test('removing a user subtask updates the list, persists across reload, and keep
     taskID: first.taskID, subtasks: ['复现示例'],
   });
   await page.reload();
+  await openTaskOptions(page);
   await summary.click();
   await expect(page.getByRole('checkbox', { name: '通读论文', exact: true })).toHaveCount(0);
   await expect(page.getByRole('checkbox', { name: '复现示例', exact: true })).toBeVisible();

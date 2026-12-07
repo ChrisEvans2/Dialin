@@ -28,17 +28,23 @@ extension AppDelegate {
             try await js("""
                 (() => {
                     const input = document.querySelector('\(selector)');
-                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'\(value)');
+                    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input),'value').set.call(input,'\(value)');
                     input.dispatchEvent(new Event('input',{bubbles:true}));
                 })()
                 """)
         }
+        try await js("document.querySelector('.monitor-status').click()")
+        try await js("document.querySelector('[aria-label=\"摄像头专注提醒\"]').click()")
+        try await js("document.querySelector('#settings-tab-desktop').click()")
         try await js("""
-            document.querySelector('.settings-button').click();
-            document.querySelector('[aria-label="摄像头专注提醒"]').click();
             document.querySelector('[aria-label="键鼠活动计数"]').click();
-            document.querySelector('dialog').close()
+            document.querySelector('.desktop-settings summary').click();
             """)
+        try await js("document.querySelector('[aria-label=\"桌面宠物提醒\"]').click()")
+        try await fill(".activity-lists textarea", "com.focuson.fixture")
+        try await js("document.querySelector('.activity-lists').requestSubmit(); document.querySelector('dialog').close()")
+        try require(try await waitFor { self.manager.recording?.activityLists.allowed == ["com.focuson.fixture"] &&
+            self.manager.recording?.coordinator.nextRules.strategy == .desktop }, "The bundled settings save an explicit list and the next desktop strategy")
         try await fill("#task-input", "学 RAG")
         try await js("document.querySelector('.start-button').click()")
         try require(try await waitFor { self.manager.schedule?.sceneProfile?.theme == "学习检索增强生成" &&
@@ -49,8 +55,10 @@ extension AppDelegate {
         let url = URL(fileURLWithPath: directory).appendingPathComponent("monitoring.sqlite3")
         let reader = try RecordingStore(url: url, readOnly: true)
         func recorded(_ test: (FeatureTick) -> Bool) throws -> Bool { try reader.recording(session + "#0").features.contains(where: test) }
-        try require(try await waitFor { try recorded { $0.sceneProfile == initial } }, "Initial task-level profile is sampled")
-        try await js("document.querySelector('.user-subtasks summary').click()")
+        try require(try await waitFor { try recorded { $0.sceneProfile == initial && $0.activityMark == .allowed } },
+                    "The initial profile and current explicit activity mark are sampled together")
+        try await js("document.querySelector('.task-options-button').click()")
+        try await js("document.querySelector('[aria-controls=task-steps]').click()")
         try await fill("[aria-label=\"添加子任务\"]", "检索参数实验")
         try await js("document.querySelector('.user-subtasks form').requestSubmit()")
         try require(try await waitFor {
@@ -61,6 +69,7 @@ extension AppDelegate {
         try require(try await waitFor { self.manager.schedule?.running == true && self.manager.schedule?.sessionId == session &&
             self.manager.schedule?.subtaskId == nil && self.manager.schedule?.sceneProfile == initial },
                     "Checking the handwritten item preserves the full profile and timer")
+        try await js("document.querySelector('[aria-controls=task-scene]').click()")
         try await js("document.querySelector('[aria-label=\"移除场景：看课程视频\"]').click()")
         try require(try await waitFor {
             try reader.scenePlan(forTaskID: task)?.scenarios.map(\.name) == ["阅读技术文档", "动手写代码"] &&

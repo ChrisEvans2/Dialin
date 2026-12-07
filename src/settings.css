@@ -1,0 +1,54 @@
+.settings-dialog {
+  width: min(480px, calc(100% - 28px)); max-height: calc(100dvh - 32px); padding: 0;
+  border: 1px solid var(--line); border-radius: 18px; background: var(--surface); color: var(--text);
+  box-shadow: 0 22px 58px #12191735; overflow: hidden;
+}
+.settings-dialog::backdrop { background: #161a1644; backdrop-filter: blur(4px); }
+:root[data-theme='dark'] .settings-dialog::backdrop { background: #00000073; }
+.settings-sheet { display: flex; flex-direction: column; max-height: calc(100dvh - 34px); min-height: 0; }
+.settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 14px 22px 0; }
+.settings-tabs { display: flex; align-items: center; gap: clamp(9px, 2vw, 18px); }
+.settings-tabs button {
+  padding: 9px 0 7px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted);
+  font-size: 14px; font-weight: 550; white-space: nowrap;
+}
+.settings-tabs button:hover, .settings-tabs button[aria-selected='true'] { color: var(--text); }
+.settings-tabs button[aria-selected='true'] { border-bottom-color: var(--green); }
+.settings-sheet > .camera-transfer { margin: 12px 22px 0; }
+.settings-scroll { min-height: 0; overflow-y: auto; padding: 16px 22px 22px; }
+.settings-pane, .camera-settings { display: grid; gap: 13px; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; font-size: 14px; }
+label.setting-row { cursor: pointer; }
+.setting-row strong { font-size: 14px; font-weight: 550; }
+.setting-row small { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 3px; overflow-wrap: anywhere; }
+.setting-row input[role='switch'] {
+  appearance: none; flex: none; width: 38px; height: 22px; margin: 0; border: 0; border-radius: 99px; cursor: pointer;
+  background: radial-gradient(circle closest-side, white 94%, transparent) 3px center / 16px 16px no-repeat #737a72;
+  transition: background-position 160ms, background-color 160ms;
+}
+.setting-row input[role='switch']:checked { background-color: var(--green); background-position: calc(100% - 3px) center; }
+:root[data-theme='dark'] .setting-row input[role='switch']:checked {
+  background-image: radial-gradient(circle closest-side, var(--on-accent) 94%, transparent);
+}
+.setting-row input[role='switch']:disabled { opacity: .46; cursor: default; }
+.theme-options { display: flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--soft); }
+.theme-option { position: relative; cursor: pointer; }
+.theme-option span { display: block; min-width: 51px; padding: 5px 9px; border-radius: 7px; text-align: center; font-size: 13px; color: var(--muted); }
+.theme-option input:checked + span { background: var(--surface); color: var(--text); box-shadow: 0 1px 4px #0000001b; }
+.theme-option input:focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.app-shell[data-focus-mode='pointer'] .theme-option input:focus-visible + span { outline: none; }
+.settings-help, .settings-info p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.settings-info { padding-top: 11px; border-top: 1px solid var(--line); font-size: 13px; }
+.settings-info summary { width: fit-content; cursor: pointer; color: var(--muted); }
+.settings-info[open] > p { margin-top: 8px; }
+.desktop-settings details .setting-row { margin-top: 12px; }
+.desktop-settings select, .activity-lists textarea { border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); color: var(--text); }
+.desktop-settings select { max-width: 42%; padding: 4px; flex: none; font-size: 13px; }
+.camera-actions { display: flex; gap: 6px 12px; flex-wrap: wrap; }
+.camera-actions button {
+  min-height: 28px; border: 0; background: none; color: var(--green-dark); border-radius: 5px; padding: 4px 6px; font-size: 12px;
+}
+.camera-actions button:hover:not(:disabled) { background: var(--soft); }
+.activity-lists { display: grid; gap: 8px; margin-top: 16px; }
+.activity-lists label { display: grid; gap: 4px; }
+.activity-lists textarea { box-sizing: border-box; width: 100%; resize: vertical; padding: 6px 8px; }

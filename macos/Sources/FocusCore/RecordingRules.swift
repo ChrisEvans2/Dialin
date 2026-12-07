@@ -1,25 +1,37 @@
 import Foundation
 
 public enum ReminderStrategy: String, Codable {
-    case legacy, dwell
+    case legacy, dwell, desktop
 }
 
-/// Immutable inputs to a single phase. Phase 0 only uses the global scene.
+/// Thresholds and the one presenting strategy are fixed when the native phase opens.
 public struct RecordingRules: Codable, Equatable {
-    public static let currentVersion = "app-dwell-v2"
-    public static let supportedVersions = ["app-dwell-v1", currentVersion]
+    public static let currentVersion = "desktop-attention-v1"
+    public static let dwellVersion = "app-dwell-v2"
+    public static let supportedVersions = ["app-dwell-v1", dwellVersion, currentVersion]
     public let version: String
     public let scene: String
     public let watchedApp: String
     public let dwellSeconds: Double
     public let strategy: ReminderStrategy
+    public let switchThreshold: Int?
 
-    public init(watchedApp: String = "com.apple.finder", dwellSeconds: Double = 30,
-                strategy: ReminderStrategy = .legacy, version: String = Self.currentVersion) {
+    public init(watchedApp: String, dwellSeconds: Double = 30,
+                strategy: ReminderStrategy = .legacy, version: String = Self.dwellVersion) {
         self.version = version
         scene = "global"
         self.watchedApp = watchedApp
         self.dwellSeconds = dwellSeconds
+        self.strategy = strategy
+        self.switchThreshold = nil
+    }
+
+    public init(strongSeconds: Int = 30, switchThreshold: Int = 4, strategy: ReminderStrategy = .legacy) {
+        version = Self.currentVersion
+        scene = "task"
+        watchedApp = ""
+        dwellSeconds = Double(min(30, max(15, strongSeconds)))
+        self.switchThreshold = min(20, max(2, switchThreshold))
         self.strategy = strategy
     }
 }
@@ -72,6 +84,8 @@ public struct FeatureTick: Codable, Equatable {
     public let breakBefore: Bool
     public let vision: RecordedVision?
     public let classification: RecordedClassification?
+    public let activityMark: ActivityMark?
+    public let titleAssessment: TitleAssessment?
     public let desktop: DesktopFeatures?
     public let taskId: String?
     public let subtaskId: String?
@@ -81,13 +95,14 @@ public struct FeatureTick: Codable, Equatable {
         return nil
     }
     private enum CodingKeys: String, CodingKey {
-        case second, observedAt, uptime, appID, breakBefore, vision, classification, desktop, taskId, subtaskId
+        case second, observedAt, uptime, appID, breakBefore, vision, classification, activityMark, titleAssessment, desktop, taskId, subtaskId
         case snapshot = "sceneProfile"
     }
 
     public init(second: Int, observedAt: Double, uptime: Double, appID: String?, breakBefore: Bool,
                 vision: RecordedVision? = nil, classification: RecordedClassification? = nil,
-                desktop: DesktopFeatures? = nil, taskId: String? = nil, subtaskId: String? = nil, sceneProfile: SceneProfile? = nil) {
+                desktop: DesktopFeatures? = nil, taskId: String? = nil, subtaskId: String? = nil, sceneProfile: SceneProfile? = nil,
+                activityMark: ActivityMark? = nil, titleAssessment: TitleAssessment? = nil) {
         self.second = second
         self.observedAt = observedAt
         self.uptime = uptime
@@ -95,6 +110,8 @@ public struct FeatureTick: Codable, Equatable {
         self.breakBefore = breakBefore
         self.vision = vision
         self.classification = classification
+        self.activityMark = activityMark
+        self.titleAssessment = titleAssessment
         self.desktop = desktop; self.taskId = taskId; self.subtaskId = subtaskId; self.snapshot = sceneProfile.map(RecordedProfile.task)
     }
 }
@@ -108,7 +125,17 @@ public struct RecordingSegment: Codable, Equatable {
     public let appID: String?
     public let reason: String
     public var proposedAtSecond: Int?
+    public var budgetWeight: Double?
+    public var budgetNotices: [BudgetNotice]?
     public let id: String
+
+    public var budgetSeconds: Double { Double(endSecond - startSecond) * (budgetWeight ?? 0) }
+
+    static func gap(after current: Self?, until second: Int) -> Self? {
+        let start = current?.endSecond ?? 0
+        guard start < second else { return nil }
+        return Self(startSecond: start, endSecond: second, kind: .unknown, appID: nil, reason: "missing-samples")
+    }
 
     init(startSecond: Int, endSecond: Int, kind: Kind, appID: String?, reason: String) {
         self.startSecond = startSecond
@@ -128,10 +155,7 @@ public struct DwellRule {
     public init(rules: RecordingRules) { self.rules = rules }
 
     public func gap(until second: Int) -> RecordingSegment? {
-        let start = current?.endSecond ?? 0
-        guard start < second else { return nil }
-        return RecordingSegment(startSecond: start, endSecond: second, kind: .unknown, appID: nil,
-                                reason: "missing-samples")
+        RecordingSegment.gap(after: current, until: second)
     }
 
     /// Returns only the segments to upsert. Wall time never establishes continuity.
@@ -140,7 +164,7 @@ public struct DwellRule {
         let gap = gap(until: tick.second)
         let interval = lastUptime.map { tick.uptime - $0 } ?? 0
         let domain = tick.desktop?.domainStatus == .available ? tick.desktop?.domain : nil
-        let allowed = rules.version == RecordingRules.currentVersion &&
+        let allowed = rules.version == RecordingRules.dwellVersion &&
             tick.sceneProfile?.matches(appID: tick.appID, appName: tick.desktop?.appName, domain: domain) == true
         let reason: String
         if tick.appID == nil { reason = "foreground-unavailable" }
@@ -167,14 +191,16 @@ public struct DwellRule {
 }
 
 public enum RecordingReplay {
-    public static func run(features: [FeatureTick], rules: RecordingRules, coveredSeconds: Int) -> [RecordingSegment] {
-        var engine = DwellRule(rules: rules)
+    public static func run(features: [FeatureTick], rules: RecordingRules, coveredSeconds: Int,
+                           onTick: ((FeatureTick, AttentionWindows?) -> Void)? = nil) -> [RecordingSegment] {
+        var engine = RecordingRuleEngine(rules: rules)
         var timeline: [RecordingSegment] = []
         for feature in features {
             for segment in engine.ingest(feature) {
                 if timeline.last?.id == segment.id { timeline[timeline.count - 1] = segment }
                 else { timeline.append(segment) }
             }
+            onTick?(feature, engine.windows)
         }
         if let gap = engine.gap(until: coveredSeconds) { timeline.append(gap) }
         return timeline

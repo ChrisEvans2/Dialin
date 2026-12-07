@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         }
         configureMenu()
         menuBar = MenuBarController(target: self, action: #selector(showWindow))
-        menuBar.onAction = { [weak self] action in
+        menuBar.onAction = { [weak self] action, taskID in
             guard let self, !self.quitting else { return }
             if action == "pause" { self.pause(); return }
             if action == "reset" {
@@ -83,7 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                 self.manager.stop()
                 self.menuBar.pause()
             }
-            self.emit("focus-native-control", detail: ["action": action])
+            var detail = ["action": action]
+            if let taskID { detail["taskID"] = taskID }
+            self.emit("focus-native-control", detail: detail)
         }
         let configuration = WKWebViewConfiguration()
         if smokeDirectory != nil { configuration.websiteDataStore = .nonPersistent() }
@@ -163,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                 sources.stopInput = {}
                 sources.titleTrusted = { false }
                 sources.title = { _ in ContextValue(status: .denied) }
-                sources.domain = { _, _, _ in ContextValue(status: .denied) }
+                sources.domain = { _, _, _, _ in ContextValue(status: .denied) }
             }
             manager.recording = try SessionRecording(url: url, rules: SessionRecording.rules(environment: environment),
                                                       desktop: DesktopSignalCollector(sources: sources)) {
@@ -244,6 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                   let schedule = try? JSONDecoder().decode(FocusSchedule.self, from: json) else { manager.stop(); return }
             let semanticEnabled = body["semanticEnabled"] as? Bool == true && scenes.cameraConsent.authorized
             let taskTitle = body["taskTitle"] as? String ?? ""
+            let currentTaskID = body["currentTaskID"] as? String
             if let pendingWebPause {
                 guard pendingWebPause.accepts(schedule) else { return }
                 self.pendingWebPause = nil
@@ -251,15 +254,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             }
             // Smoke tests never request access to the user's camera.
             if smokeDirectory != nil && (schedule.monitoring || semanticEnabled) {
-                menuBar.synchronize(schedule, taskTitle: taskTitle)
+                menuBar.synchronize(schedule, taskTitle: taskTitle, currentTaskID: currentTaskID)
                 return
             }
             cameraBridgeGeneration += 1
             let token = cameraBridgeGeneration
             let synchronize = { [weak self] in
                 guard let self, !self.quitting, self.cameraBridgeGeneration == token else { return }
-                if self.manager.synchronize(schedule, semanticEnabled: semanticEnabled, taskTitle: taskTitle) {
-                    self.menuBar.synchronize(schedule, taskTitle: taskTitle)
+                if self.manager.synchronize(schedule, semanticEnabled: semanticEnabled, taskTitle: taskTitle) || schedule.isZeroDurationSetup {
+                    self.menuBar.synchronize(schedule, taskTitle: taskTitle, currentTaskID: currentTaskID)
                 }
             }
             if schedule.running && eyeDebug.isRunning { eyeDebug.stop(completion: synchronize) }
@@ -282,7 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         case "monitorDiagnostics": showMonitorDiagnostics()
         case "retry": if smokeDirectory == nil { manager.retry() }
         case "retryAI": if smokeDirectory == nil { scenes.reload() }
-        case "scenePlan", "correctScene", "cancelScene", "setTextPrivacy", "setDesktopSignal", "setCameraConsent":
+        case "scenePlan", "correctScene", "cancelScene", "setTextPrivacy", "setDesktopSignal", "setCameraConsent",
+             "setAttentionRules", "setActivityLists":
             scenes.handle(command, body: body)
         case "calibrate": if smokeDirectory == nil { manager.recalibrate() }
         case "settings":

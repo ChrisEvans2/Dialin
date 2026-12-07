@@ -14,7 +14,7 @@ let package = Package(
         .target(name: "FocusInference", dependencies: ["FocusCore", "FocusConfiguration"]),
         .target(name: "FocusSignals", dependencies: ["FocusCore"]),
         .target(name: "FocusStorage", dependencies: ["FocusCore"]),
-        .target(name: "FocusRecording", dependencies: ["FocusCore", "FocusStorage", "FocusInference"]),
+        .target(name: "FocusRecording", dependencies: ["FocusCore", "FocusStorage", "FocusInference", "FocusSignals"]),
         .executableTarget(name: "FocusReplay", dependencies: ["FocusCore", "FocusStorage"]),
         .target(name: "FocusVision", dependencies: ["FocusCore", "FocusConfiguration"]),
         .executableTarget(name: "FocusOn", dependencies: ["FocusCore", "FocusVision", "FocusRecording", "FocusSignals", "FocusStorage", "FocusInference", "FocusConfiguration"],

@@ -41,6 +41,10 @@ public struct SceneProfile: Codable, Equatable, Sendable {
     public var confidence: Double
     public var scenarios: [SceneCandidate]
 
+    public var offscreenOnly: Bool {
+        confidence >= Self.minimumConfidence && !scenarios.isEmpty && scenarios.allSatisfy { $0.focusSurface == .offscreen }
+    }
+
     public init(theme: String, confidence: Double, scenarios: [SceneCandidate]) {
         self.theme = theme; self.confidence = confidence; self.scenarios = scenarios
     }

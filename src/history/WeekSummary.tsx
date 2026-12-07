@@ -18,19 +18,14 @@ export function WeekSummary({ days, today, end, selected, onSelect, onWeek, onDe
   const dates = Array.from({ length: 7 }, (_, i) => shiftDay(end, i - 6));
   const maximum = Math.max(1, ...dates.map(d => days.get(d)?.seconds ?? 0));
   const day = days.get(selected) ?? emptyDay;
-  const delta = Math.trunc(day.seconds) - Math.trunc(days.get(shiftDay(selected, -1))?.seconds ?? 0);
-  const count = day.entries.filter(e => e.source !== 'total').length;
   const older = Array.from(days.keys()).some(d => d < dates[0]);
   const current = end === today;
   const title = selected === today ? '今日专注' : selected === shiftDay(today, -1) ? '昨日专注' : '当日专注';
-  const comparison = selected === today ? '昨天' : '前一天';
   return <div className="history-summary">
     <div className="day-overview">
       <p>{title}</p>
       <button type="button" className="history-total" aria-label="查看当天专注详情" title="查看当天专注详情"
         onClick={e => onDetails(e.currentTarget)}><Duration seconds={day.seconds} /><CaretRight size={17} aria-hidden="true" /></button>
-      <div className="day-comparison">{!count && day.seconds > 0 ? '任务累计' : count + ' 次专注'} · {delta === 0
-        ? '与' + comparison + '持平' : '比' + comparison + (delta > 0 ? '多 ' : '少 ') + focusDuration(Math.abs(delta))}</div>
     </div>
     <div className="week-chart" role="group" aria-label="七天专注时长">
       {(older || !current) && <button type="button" className="chart-step previous" aria-label="上七天"

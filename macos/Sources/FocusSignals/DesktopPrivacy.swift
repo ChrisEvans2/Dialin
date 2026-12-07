@@ -1,8 +1,16 @@
+import AppKit
 import Darwin
 import Foundation
 import FocusCore
 
 public enum DesktopPrivacy {
+    private static let browserIDs: Set<String> = {
+        let handlers = NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!)
+        let identifiers = handlers.compactMap { Bundle(url: $0)?.bundleIdentifier }
+        return Set((identifiers + WindowContext.browsers).map { $0.lowercased() })
+    }()
+
+    public static func isBrowser(_ appID: String) -> Bool { browserIDs.contains(appID.lowercased()) }
     public static func domain(from address: String) -> String? {
         guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               let host = url.host else { return nil }

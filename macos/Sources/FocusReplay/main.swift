@@ -4,14 +4,15 @@ import FocusStorage
 
 let usage = """
 FocusReplay [--db PATH | --dev] list
-FocusReplay [--db PATH | --dev] replay ROUND [--rule VERSION] [--app BUNDLE_ID] [--seconds N] [--features]
+FocusReplay [--db PATH | --dev] replay ROUND [--rule VERSION] [--app BUNDLE_ID] [--seconds N] [--switches N] [--features]
 FocusReplay [--db PATH | --dev] label ROUND SEGMENT focused|distracted
 """
 
 struct ReplayReport: Encodable {
     let roundID: String
     let rules: RecordingRules
-    let coveredSeconds, sampleCount, budgetSeconds: Int
+    let coveredSeconds, sampleCount: Int
+    let budgetSeconds: Double
     let matchesLive: Bool?
     let segments: [RecordingSegment]
     let shownReminders: [ShownReminder]
@@ -23,11 +24,13 @@ struct ReplayReport: Encodable {
 /// Preserve the original feature fields and expose the context selected by the desktop fallback.
 struct ReplayFeature: Encodable {
     let tick: FeatureTick
-    private enum Keys: String, CodingKey { case context }
+    let windows: AttentionWindows?
+    private enum Keys: String, CodingKey { case context, windows }
     func encode(to encoder: Encoder) throws {
         try tick.encode(to: encoder)
         var fields = encoder.container(keyedBy: Keys.self)
         try fields.encodeIfPresent(tick.desktop?.context(appID: tick.appID) ?? tick.appID, forKey: .context)
+        try fields.encodeIfPresent(windows, forKey: .windows)
     }
 }
 
@@ -66,7 +69,8 @@ func run(_ input: [String]) throws {
     }
     let recording = try store.recording(id)
     let saved = recording.round.rules
-    var app = saved.watchedApp, seconds = saved.dwellSeconds, version = saved.version, includeFeatures = false
+    var app: String?, seconds: Double?, version: String?, switches: Int?
+    var includeFeatures = false
     while let option = args.popFirst() {
         switch option {
         case "--rule":
@@ -78,19 +82,34 @@ func run(_ input: [String]) throws {
         case "--seconds":
             guard let value = args.popFirst(), let n = Double(value), (1...7200).contains(n) else { throw RecordingError(usage) }
             seconds = n
+        case "--switches":
+            guard let value = args.popFirst(), let n = Int(value), (2...20).contains(n) else { throw RecordingError(usage) }
+            switches = n
         case "--features": includeFeatures = true
         default: throw RecordingError(usage)
         }
     }
-    guard RecordingRules.supportedVersions.contains(version) else { throw RecordingError("不支持规则版本 \(version)") }
-    let rules = RecordingRules(watchedApp: app, dwellSeconds: seconds, strategy: saved.strategy, version: version)
-    let segments = RecordingReplay.run(features: recording.features, rules: rules, coveredSeconds: recording.round.coveredSeconds)
+    let selected = version ?? (app != nil && saved.version == RecordingRules.currentVersion ? RecordingRules.dwellVersion : saved.version)
+    guard RecordingRules.supportedVersions.contains(selected) else { throw RecordingError("不支持规则版本 \(selected)") }
+    let rules: RecordingRules
+    if selected == RecordingRules.currentVersion {
+        let duration = seconds ?? (saved.version == selected ? saved.dwellSeconds : 30)
+        guard app == nil, (15...30).contains(duration), duration.rounded() == duration else { throw RecordingError(usage) }
+        rules = RecordingRules(strongSeconds: Int(duration), switchThreshold: switches ?? saved.switchThreshold ?? 4, strategy: saved.strategy)
+    } else {
+        guard switches == nil else { throw RecordingError(usage) }
+        rules = RecordingRules(watchedApp: app ?? (saved.watchedApp.isEmpty ? "com.apple.finder" : saved.watchedApp),
+                               dwellSeconds: seconds ?? saved.dwellSeconds, strategy: saved.strategy, version: selected)
+    }
+    var features: [ReplayFeature] = []
+    let segments = RecordingReplay.run(features: recording.features, rules: rules, coveredSeconds: recording.round.coveredSeconds,
+                                      onTick: includeFeatures ? { features.append(ReplayFeature(tick: $0, windows: $1)) } : nil)
     try printJSON(ReplayReport(roundID: id, rules: rules, coveredSeconds: recording.round.coveredSeconds,
-                               sampleCount: recording.features.count, budgetSeconds: 0,
+                               sampleCount: recording.features.count, budgetSeconds: segments.reduce(0) { $0 + $1.budgetSeconds },
                                matchesLive: rules == saved ? segments == recording.segments : nil,
                                segments: segments, shownReminders: recording.reminders, labels: recording.labels,
                                sceneChanges: includeFeatures ? recording.sceneChanges : nil,
-                               features: includeFeatures ? recording.features.map(ReplayFeature.init) : nil))
+                               features: includeFeatures ? features : nil))
 }
 
 do { try run(Array(CommandLine.arguments.dropFirst())) }

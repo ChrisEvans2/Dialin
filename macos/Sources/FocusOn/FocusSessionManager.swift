@@ -391,7 +391,7 @@ final class FocusSessionManager {
         let semanticAlert = semanticAttention.alertVisible
         let semanticSuspected = semanticAttention.latest?.attention == .distracted && semanticAttention.distractionElapsed > 0
         let localVisible = engine.alertVisible && !taskAligned
-        let shouldAlert = recording?.coordinator.strategy != .dwell && (semanticAlert || localVisible)
+        let shouldAlert = (recording?.coordinator.strategy ?? .legacy) == .legacy && (semanticAlert || localVisible)
         let state: AttentionState = semanticAlert ? .distracted : taskAligned ? .focused :
             semanticSuspected && !engine.alertVisible ? .suspected : localState
         if shouldAlert && !reminder.visible { reminder.show() }

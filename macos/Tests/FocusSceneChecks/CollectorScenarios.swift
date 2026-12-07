@@ -28,7 +28,7 @@ private final class SyntheticDesktop {
         fake.stopInput = {}
         fake.titleTrusted = { self.trusted }
         fake.title = { ContextValue(status: .available, value: "Window \($0.pid)") }
-        fake.domain = { app, _, _ in ContextValue(status: .available, value: app == safari ? "safari.example.test" : "chrome.example.test") }
+        fake.domain = { app, _, _, _ in ContextValue(status: .available, value: app == safari ? "safari.example.test" : "chrome.example.test") }
         return fake
     }
 
@@ -72,6 +72,12 @@ func checkCollectorSources() async throws {
     try require(sensitive.features.titleStatus == .filtered && sensitive.features.windowTitle == nil &&
                 sensitive.features.domain == nil && sensitive.features.inputStatus == .available,
                 "Switching to a sensitive app retained earlier titles/domains or disabled independent input")
+    let a = DesktopApp(id: "test.blocked.one", pid: 103), b = DesktopApp(id: "test.blocked.two", pid: 104)
+    collector.activityLists = ActivityLists(blocked: [a.id, b.id, safari.id])
+    desktop.activate(a); desktop.activate(b); desktop.activate(a); desktop.activate(safari)
+    let batch = collector.sample(at: 13).features
+    try require(batch.appSwitches == 4 && batch.blockedAppSwitches == 2,
+                "Only transitions between two explicitly restricted native apps count without knowing the browser tab")
     collector.stop()
     let count = desktop.inputReads
     try require(desktop.callback == nil && collector.sample(at: 13).appID == nil && desktop.inputReads == count,
@@ -100,7 +106,7 @@ func checkLateDesktopRead() async throws {
     let desktop = SyntheticDesktop()
     let pending = BlockedDomain()
     var sources = desktop.sources()
-    sources.domain = pending.read
+    sources.domain = { app, ask, _, valid in pending.read(app, ask, valid) }
     let collector = DesktopSignalCollector(sources: sources)
     collector.options.domain = true
     collector.start()
@@ -117,4 +123,29 @@ func checkLateDesktopRead() async throws {
     collector.start()
     let restored = collector.sample(at: 12).features
     try require(restored.domain == nil, "An earlier asynchronous domain leaked past stop and restart")
+}
+
+@MainActor
+func checkTabTitleBinding() async throws {
+    let desktop = SyntheticDesktop()
+    desktop.trusted = true
+    for (title, expected) in [("Private tab", nil), ("Public tab — Safari", "Public tab")] {
+        var sources = desktop.sources()
+        sources.title = { _ in ContextValue(status: .available, value: title) }
+        sources.domain = { _, _, verify, _ in
+            ContextValue(status: .available, value: "public.example", tabTitle: verify ? "Public tab" : nil)
+        }
+        let collector = DesktopSignalCollector(sources: sources)
+        collector.options.title = true
+        collector.options.domain = true
+        collector.verifyBrowserTitles = true
+        collector.activityLists = ActivityLists(blocked: ["private.example"])
+        collector.start()
+        defer { collector.stop() }
+        try await eventually("The AX window title and the tab that supplied the domain were incorrectly paired") {
+            let features = collector.sample(at: 1).features
+            return features.windowTitle == title && features.domain == "public.example" &&
+                features.titleSampleUptime == features.domainSampleUptime && features.browserTabTitle == expected
+        }
+    }
 }

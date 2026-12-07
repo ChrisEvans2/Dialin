@@ -1,12 +1,11 @@
 import { useRef } from 'react';
-import { Check, Trash } from '@phosphor-icons/react';
-import { focusDuration, timeLabel, type completedTaskHistory, type HistoryEntry } from './model';
+import { Trash } from '@phosphor-icons/react';
+import type { HistoryTask } from '../store';
+import { dateLabel, focusDuration, timeLabel, type completedTaskHistory } from './model';
 
-const completionDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' });
-
-export function CompletedTaskList({ history, onOpen, onDelete, focusHeading }: {
-  history: ReturnType<typeof completedTaskHistory>;
-  onOpen: (button: HTMLButtonElement, entry: HistoryEntry) => void;
+export function CompletedTaskList({ history, selectedID, onOpen, onDelete, focusHeading }: {
+  history: ReturnType<typeof completedTaskHistory>; selectedID?: string;
+  onOpen: (button: HTMLButtonElement, task: HistoryTask) => void;
   onDelete: (id: string) => void; focusHeading: () => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
@@ -26,26 +25,16 @@ export function CompletedTaskList({ history, onOpen, onDelete, focusHeading }: {
     {history.groups.length === 0 && <p className="day-empty">还没有已完成的任务</p>}
     {history.groups.map(group => <section className="history-day" key={group.label} aria-label={group.label}>
       <h2>{group.label}</h2>
-      <ul>{group.tasks.map(task => {
-        const entry = history.roundByTask.get(task.id);
-        const duration = '专注 ' + focusDuration(task.focusSeconds);
-        return <li className="history-task" key={task.id}>
-          <Check size={17} className="history-check" aria-hidden="true" />
-          <div className="history-task-content">
-            <s className="history-title">{task.title}</s>
-            <div className="history-details">
-              <time dateTime={new Date(task.completedAt).toISOString()}>
-                {group.showDate && completionDate.format(task.completedAt) + ' '}{timeLabel.format(task.completedAt)} 完成
-              </time>
-              {entry ? <button type="button" className="task-focus-time" title="查看关联的专注记录"
-                onClick={e => onOpen(e.currentTarget, entry)}>{duration}</button> : <span>{duration}</span>}
-              <span>分神 {task.distractions} 次</span>
-            </div>
-          </div>
-          <button type="button" className="icon-button history-delete" aria-label={'删除历史任务：' + task.title}
-            title="删除这条历史记录" onClick={e => remove(e.currentTarget, task.id)}><Trash size={17} /></button>
-        </li>;
-      })}</ul>
+      <ul>{group.tasks.map(task => <li className="history-task" key={task.id} data-selected={selectedID === task.id}>
+        <button type="button" className="history-task-button" aria-pressed={selectedID === task.id}
+          title={group.showDate ? dateLabel.format(task.completedAt) + ' ' + timeLabel.format(task.completedAt) + ' 完成' : undefined}
+          onClick={e => onOpen(e.currentTarget, task)}>
+          <span className="history-title">{task.title}</span>
+          <span className="task-focus-time"><span className="sr-only">专注 </span>{focusDuration(task.focusSeconds)}</span>
+        </button>
+        <button type="button" className="icon-button history-delete" aria-label={'删除历史任务：' + task.title}
+          title="删除这条历史记录" onClick={e => remove(e.currentTarget, task.id)}><Trash size={16} /></button>
+      </li>)}</ul>
     </section>)}
   </div>;
 }

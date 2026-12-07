@@ -25,7 +25,7 @@ public struct DesktopSources {
     public var stopInput: () -> Void
     public var titleTrusted: () -> Bool
     public var title: (DesktopApp) -> ContextValue
-    public var domain: (DesktopApp, Bool, () -> Bool) -> ContextValue
+    public var domain: (DesktopApp, Bool, Bool, () -> Bool) -> ContextValue
     public init() {
         let monitor = InputMonitor()
         foreground = { DesktopApp(NSWorkspace.shared.frontmostApplication) }
@@ -39,7 +39,7 @@ public struct DesktopSources {
         input = monitor.sample; stopInput = monitor.stop
         titleTrusted = AXIsProcessTrusted
         title = { WindowContext.title(pid: $0.pid, appID: $0.id) }
-        domain = { WindowContext.domain(pid: $0.pid, appID: $0.id, ask: $1, valid: $2) }
+        domain = { WindowContext.domain(pid: $0.pid, appID: $0.id, ask: $1, includeTitle: $2, valid: $3) }
     }
 }
 
@@ -76,9 +76,15 @@ private final class ContextReader {
 }
 
 public final class DesktopSignalCollector {
+    public var activityLists = ActivityLists() {
+        didSet { if activityLists != oldValue { blockedSwitches = 0; domains.clear() } }
+    }
+    public var verifyBrowserTitles = false {
+        didSet { if verifyBrowserTitles != oldValue { domains.clear() } }
+    }
     public var options = DesktopOptions() {
         didSet {
-            if options.title != oldValue.title { titles.clear() }
+            if options.title != oldValue.title { titles.clear(); domains.clear() }
             if options.domain != oldValue.domain { domains.clear(); requestedBrowsers.removeAll() }
             if !options.input { sources.stopInput() }
         }
@@ -89,6 +95,7 @@ public final class DesktopSignalCollector {
     private var removeObserver: (() -> Void)?
     private var foreground: DesktopApp?
     private var switches = 0
+    private var blockedSwitches = 0
     private var lastSample: Double?
     private var requestedBrowsers = Set<String>()
     public init(sources: DesktopSources = .init()) { self.sources = sources }
@@ -106,7 +113,12 @@ public final class DesktopSignalCollector {
 
     private func activate(_ app: DesktopApp?) {
         guard app != foreground else { return }
-        if let old = foreground, let app, old.id != app.id { switches += 1 }
+        if let old = foreground, let app, old.id != app.id {
+            switches += 1
+            if activityLists.mark(appID: old.id, domain: nil) == .blocked,
+               activityLists.mark(appID: app.id, domain: nil) == .blocked,
+               !DesktopPrivacy.isBrowser(old.id), !DesktopPrivacy.isBrowser(app.id) { blockedSwitches += 1 }
+        }
         foreground = app
         titles.clear(); domains.clear()
     }
@@ -115,11 +127,12 @@ public final class DesktopSignalCollector {
         guard removeObserver != nil else { return (nil, DesktopFeatures()) }
         activate(sources.foreground())
         if let lastSample, time - lastSample > 1.75 {
-            sources.stopInput(); titles.clear(); domains.clear(); switches = 0
+            sources.stopInput(); titles.clear(); domains.clear(); switches = 0; blockedSwitches = 0
         }
         lastSample = time
         var sample = DesktopFeatures(appSwitches: switches)
-        switches = 0
+        sample.blockedAppSwitches = blockedSwitches > 0 ? blockedSwitches : nil
+        switches = 0; blockedSwitches = 0
         (sample.inputStatus, sample.input) = sources.input(options.input, time)
         defer { onSample?(sample) }
         guard let app = foreground else {
@@ -138,9 +151,15 @@ public final class DesktopSignalCollector {
         }
         if options.domain && WindowContext.browsers.contains(app.id) {
             let ask = !requestedBrowsers.contains(app.id)
-            let (v, sampledAt) = domains.sample(at: time) { [sources] valid in sources.domain(app, ask, valid) }
+            let verify = verifyBrowserTitles && options.title && !(activityLists.allowed.isEmpty && activityLists.blocked.isEmpty) &&
+                sources.titleTrusted()
+            let (v, sampledAt) = domains.sample(at: time) { [sources] valid in sources.domain(app, ask, verify, valid) }
             if v.status != .pending { requestedBrowsers.insert(app.id) }
             sample.domainStatus = v.status; sample.domain = v.value; sample.domainSampleUptime = sampledAt
+            if verify, v.status == .available, sample.titleStatus == .available, let axTitle = sample.windowTitle,
+               let caption = v.tabTitle, axTitle == caption || axTitle.hasPrefix(caption + " - ") || axTitle.hasPrefix(caption + " — ") {
+                sample.browserTabTitle = caption
+            }
         } else if options.domain { sample.domainStatus = .unavailable }
         return (app.id, sample)
     }
@@ -148,7 +167,7 @@ public final class DesktopSignalCollector {
     public func stop() {
         guard let removeObserver else { return }
         removeObserver()
-        self.removeObserver = nil; foreground = nil; lastSample = nil; switches = 0
+        self.removeObserver = nil; foreground = nil; lastSample = nil; switches = 0; blockedSwitches = 0
         titles.clear(); domains.clear(); sources.stopInput()
     }
 

@@ -53,16 +53,17 @@ public final class RecordingStore {
         func version() throws -> Int? { try db.query("PRAGMA user_version") { $0.int(0) }.first }
         if readOnly {
             let current = try version()
-            hasSceneHistory = current == 4
-            guard [1, 2, 3, 4].contains(current) else { throw RecordingError("不支持的监测数据库版本") }
+            hasSceneHistory = [4, 5].contains(current)
+            guard [1, 2, 3, 4, 5].contains(current) else { throw RecordingError("不支持的监测数据库版本") }
         } else {
             try db.transaction {
                 let current = try version()
-                guard [0, 1, 2, 3, 4].contains(current) else { throw RecordingError("不支持的监测数据库版本") }
+                guard [0, 1, 2, 3, 4, 5].contains(current) else { throw RecordingError("不支持的监测数据库版本") }
                 if current == 0 { try db.execute(Self.schema) }
                 if current == 0 || current == 1 { try db.execute(Self.sceneSchema) }
                 if [0, 1, 2].contains(current) { try db.execute(Self.scenarioSchema) }
-                if current != 4 { try db.execute(Self.sceneHistorySchema) }
+                if [0, 1, 2, 3].contains(current) { try db.execute(Self.sceneHistorySchema) }
+                if current != 5 { try db.execute(Self.titleSchema) }
             }
             hasSceneHistory = true
             try db.execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL")
@@ -229,7 +230,7 @@ public final class RecordingStore {
         for info in rounds {
             let saved = try recording(info.id)
             let covered = Int(ceil(info.plannedSeconds))
-            var engine = DwellRule(rules: info.rules)
+            var engine = RecordingRuleEngine(rules: info.rules)
             for tick in saved.features { _ = engine.ingest(tick) }
             try close(info.id, status: "ended", at: info.updatedAt, coveredSeconds: covered,
                       gap: engine.gap(until: covered))
@@ -237,6 +238,9 @@ public final class RecordingStore {
     }
 
     public func prune(before time: Double) throws {
-        try db.write("DELETE FROM sessions WHERE updated_at < ? AND status != 'running'", [.real(time)])
+        try db.transaction {
+            try db.write("DELETE FROM sessions WHERE updated_at < ? AND status != 'running'", [.real(time)])
+            try db.write("DELETE FROM title_cache WHERE cached_at < ?", [.real(time)])
+        }
     }
 }

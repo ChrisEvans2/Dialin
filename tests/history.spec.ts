@@ -246,8 +246,10 @@ test('history records native reminders, completion time and focused time across 
   await expect(input).toBeHidden();
   await expect(completionGroup(page, '今天').getByText('写完今天的提纲', { exact: true })).toBeVisible();
   await expect(dailyTotal(page)).toContainText(/30\s*秒/);
-  await expect(completedTasks(page).getByText('10:02 完成')).toBeVisible();
-  await expect(completedTasks(page).getByText('分神 1 次')).toBeVisible();
+  await completedTasks(page).getByRole('button', { name: /^写完今天的提纲/ }).click();
+  await expect(page.locator('.task-history-meta')).toContainText('10:02 完成');
+  await expect(page.locator('.task-history-meta')).toContainText('提醒 1 次');
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: '查看历史任务' })).toBeFocused();
   await page.reload();
@@ -271,7 +273,7 @@ test('legacy spans belong to the day of focus even when the task was completed l
 
   await expect(dayBar(page, '2026年10月9日')).toHaveAttribute('aria-pressed', 'true');
   await expect(dailyTotal(page)).toContainText(/11\s*分/);
-  await expect(page.getByText('跨天完成的事', { exact: true })).toBeVisible();
+  await expect(completedTasks(page).getByText('跨天完成的事', { exact: true })).toBeVisible();
   await dailyTotal(page).click();
   await chooseRound(page, '15:13');
   await expect(page.getByText(/15:13 开始.*10 分钟/)).toBeVisible();
@@ -428,7 +430,7 @@ test('seven daily bars change the summary above the full list on desktop and pho
   const titles = ['完成首页交互细节', '整理上午笔记', '读完昨天的一章'];
   await expect(rows).toHaveCount(3);
   await expect(rows).toContainText(titles);
-  await expect(page.getByText('3 件已完成', { exact: true })).toBeVisible();
+  await expect(completedTasks(page).getByRole('listitem')).toHaveCount(3);
   await expect(page.getByRole('textbox')).toBeHidden();
   await page.screenshot({ path: 'artifacts/history-desktop.png' });
 
@@ -447,7 +449,7 @@ test('seven daily bars change the summary above the full list on desktop and pho
   await expect(bar).not.toHaveCSS('background-color', restingColor);
   await expect(dailyTotal(page)).toContainText(/20\s*分/);
   await expect(rows).toContainText(titles);
-  await expect(page.getByText('3 件已完成', { exact: true })).toBeVisible();
+  await expect(completedTasks(page).getByRole('listitem')).toHaveCount(3);
   await page.setViewportSize({ width: 375, height: 812 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
   await expect(days.first()).toBeInViewport();
@@ -486,8 +488,10 @@ test.describe('history in America/New_York', () => {
     await expect(completionGroup(page, '昨天').getByRole('listitem')).toContainText(['昨晚', '昨天凌晨']);
     await expect(completionGroup(page, '前天').getByRole('listitem')).toContainText(['十月末深夜', '十月末凌晨']);
     await expect(completionGroup(page, '更早些时间').getByRole('listitem')).toContainText(['上周五深夜', '上个月的记录']);
-    const oldTime = completionGroup(page, '更早些时间').getByRole('listitem').filter({ hasText: '上周五深夜' }).locator('time');
-    await expect(oldTime).toHaveText(/2026\D+10\D+30.*23:59 完成/);
+    await completionGroup(page, '更早些时间').getByRole('button', { name: /^上周五深夜/ }).click();
+    await expect(page.locator('.round-overview')).toContainText(/2026年10月30日/);
+    await expect(page.locator('.task-history-meta time')).toHaveText('23:59 完成');
+    await page.getByRole('button', { name: '返回任务历史' }).click();
 
     const oldest = list.getByText('上个月的记录', { exact: true });
     await oldest.scrollIntoViewIfNeeded();
@@ -630,52 +634,33 @@ test('recorded app usage follows the chosen round and both detail return paths',
   await expect(page.getByRole('heading', { name: '继续阅读' })).toBeVisible();
 });
 
-test('home, history and details travel along the vertical and horizontal axes', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+test('history keeps details beside the list on desktop and drills down on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
-  await page.goto('/');
-  const initial = await page.locator('.home-page').boundingBox();
-  await page.getByRole('button', { name: '查看历史任务' }).click();
-  const frame = await page.evaluate(() => new Promise<{ homeTop: number; homeBottom: number; historyTop: number; visibility: string }>((resolve, reject) => {
-    const deadline = performance.now() + 2000;
-    const sample = () => {
-      const home = document.querySelector('.home-page')!;
-      const rect = home.getBoundingClientRect();
-      const viewport = document.querySelector('.page-viewport')!.getBoundingClientRect();
-      const displacement = viewport.top - rect.top;
-      if (displacement > 5 && displacement < rect.height - 5) resolve({ homeTop: rect.top, homeBottom: rect.bottom,
-        historyTop: document.querySelector('.history-page')!.getBoundingClientRect().top, visibility: getComputedStyle(home).visibility });
-      else if (performance.now() > deadline) reject(new Error('No shared scrolling animation observed'));
-      else requestAnimationFrame(sample);
-    };
-    sample();
-  }));
-  expect(frame.homeTop).toBeLessThan(initial!.y);
-  expect(frame.homeBottom).toBeCloseTo(frame.historyTop, 1);
-  expect(frame.visibility).toBe('visible');
+  await openSavedHistory(page, { history: [
+    { id: 'notes', title: '读书笔记', completedAt: new Date(2026, 8, 24, 10).getTime(), focusSeconds: 600 },
+  ] });
   await expect(page.locator('#history-heading')).toBeFocused();
   await expect(page.locator('.home-page')).toBeHidden();
-  const viewport = await page.locator('.page-viewport').boundingBox();
-  const history = await page.locator('.history-page').boundingBox();
-  expect(history!.y).toBeCloseTo(viewport!.y, 1);
-  const total = dailyTotal(page);
-  const summaryX = (await total.boundingBox())!.x;
-  const horizontalFrame = () => page.waitForFunction(({ summaryX, width }) => {
-    const overview = document.querySelector('[aria-label="查看当天专注详情"]');
-    const detail = Array.from(document.querySelectorAll('h1,h2')).find(h => h.textContent === '专注详情');
-    if (!overview || !detail) return false;
-    const x = overview.getBoundingClientRect().x;
-    const distance = summaryX - x;
-    return distance > 5 && distance < width - 5 && detail.getBoundingClientRect().x > x;
-  }, { summaryX, width: viewport!.width }, { timeout: 3000 });
-  await Promise.all([horizontalFrame(), total.click()]);
-  await expect(page.getByRole('heading', { name: '专注详情' })).toBeFocused();
-  await Promise.all([horizontalFrame(), page.getByRole('button', { name: '返回任务历史' }).click()]);
-  await expect(total).toBeFocused();
+  const detail = page.getByRole('region', { name: '专注详情' });
+  const row = completedTasks(page).getByRole('button', { name: /^读书笔记/ });
+  await expect(detail.getByRole('heading', { name: '读书笔记' })).toBeVisible();
+  const listBox = (await completedTasks(page).boundingBox())!;
+  const detailBox = (await detail.boundingBox())!;
+  expect(detailBox.y).toBeCloseTo(listBox.y);
+  expect(detailBox.x).toBeGreaterThan(listBox.x + listBox.width);
+
+  await page.setViewportSize({ width: 375, height: 660 });
+  await expect(detail).toBeHidden();
+  await row.click();
+  await expect(page.locator('#round-heading')).toBeFocused();
+  await expect(completedTasks(page)).toBeHidden();
+  await expect(detail.getByRole('heading', { name: '读书笔记' })).toBeVisible();
+  await page.getByRole('button', { name: '返回任务历史' }).click();
+  await expect(row).toBeFocused();
+  await expect(detail).toBeHidden();
   await page.getByRole('button', { name: '关闭历史任务' }).click();
   await expect(page.getByRole('button', { name: '查看历史任务' })).toBeFocused();
-  expect(await page.locator('.home-page').boundingBox()).toEqual(initial);
-  await expect(page.locator('.history-page')).toHaveCount(0);
+  await expect(page.locator('.home-page')).toBeVisible();
 });
 
 test('deleting a task keeps the selected day and preserves other days, tasks and totals', async ({ page }) => {
@@ -693,12 +678,12 @@ test('deleting a task keeps the selected day and preserves other days, tasks and
   await page.getByRole('button', { name: '删除历史任务：今天完成的事', exact: true }).click();
   const lastToday = page.getByRole('button', { name: '删除历史任务：上午完成的事', exact: true });
   await expect(lastToday).toBeFocused();
-  await expect(page.getByText('2 件已完成', { exact: true })).toBeVisible();
+  await expect(completedTasks(page).getByRole('listitem')).toHaveCount(2);
   await lastToday.click();
   const lastTask = completionGroup(page, '昨天').getByRole('button', { name: '删除历史任务：昨天完成的事', exact: true });
   await expect(lastTask).toBeFocused();
   await expect(completedTasks(page).getByRole('heading')).toHaveText(['昨天']);
-  await expect(page.getByText('1 件已完成', { exact: true })).toBeVisible();
+  await expect(completedTasks(page).getByRole('listitem')).toHaveCount(1);
   await expect(yesterday).toHaveAttribute('aria-pressed', 'true');
   await expect(dailyTotal(page)).toContainText(/15\s*分/);
   await page.reload();
@@ -708,7 +693,7 @@ test('deleting a task keeps the selected day and preserves other days, tasks and
   await expect(page.locator('#history-heading')).toBeFocused();
   await expect(completedTasks(page).getByRole('heading')).toHaveCount(0);
   await expect(completedTasks(page).getByText('还没有已完成的任务')).toBeVisible();
-  await expect(page.getByText('0 件已完成', { exact: true })).toBeVisible();
+  await expect(completedTasks(page).getByRole('listitem')).toHaveCount(0);
   await expect(dayBar(page, '2026年9月24日')).toHaveAttribute('aria-pressed', 'true');
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!));
   expect(stored.history).toEqual([]);

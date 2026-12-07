@@ -20,6 +20,7 @@ check("missing or unavailable samples split dwell and create unknown intervals",
 check("old bridge messages and late callbacks leave the current round intact", checkSupersededSession)
 check("handwritten subtask IDs, task-level profiles and desktop sources survive pause and breaks", checkDesktopAndSceneRecording)
 check("parallel RAG activities stay quiet and dwell starts at the second the video candidate is removed", checkRAGRecording)
+check("desktop attention windows, title decisions, budget and replay agree across pauses and phases", checkDesktopAttention)
 check("monotonic duration drives the threshold across wall-clock corrections", checkMonotonicDwell)
 check("a wall-clock rollback keeps every physical sample and the native deadline") {
     try checkLiveWallClockRollback(switchApp: false)
@@ -38,6 +39,7 @@ check("30-day retention deletes expired detail and preserves recent recordings",
 if CommandLine.arguments.contains("--check-cli") {
     check("replaying an old single-mode round preserves its exact profiles, step IDs and dwell results", checkLegacySceneReplayCLI)
     check("offline CLI lists, replays, compares and labels the native SQLite round", checkReplayCLI)
+    check("desktop replay exports live weighted credit, windows and contributing segment IDs", checkDesktopReplayCLI)
 }
 print("\(scenarios) recording scenarios, \(failures) failures")
 exit(failures == 0 ? 0 : 1)

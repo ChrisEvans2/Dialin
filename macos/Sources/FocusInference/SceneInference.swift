@@ -35,13 +35,17 @@ public final class OpenAISceneClient: SceneInferenceProvider, @unchecked Sendabl
         else { throw SceneInferenceError.invalidTask }
         var input: [String: Any] = ["task": title]
         if !subtasks.isEmpty { input["subtasks"] = subtasks }
+        return try chatRequest(prompt: Self.prompt, input: input, format: Self.structuredFormat, maxTokens: 2400)
+    }
+
+    func chatRequest(prompt: String, input: [String: Any], format: [String: Any], maxTokens: Int) throws -> URLRequest {
         let task = try JSONSerialization.data(withJSONObject: input)
         var body: [String: Any] = [
-            "model": configuration.model, "stream": false, "max_tokens": 2400,
-            "messages": [["role": "system", "content": Self.prompt],
+            "model": configuration.model, "stream": false, "max_tokens": maxTokens,
+            "messages": [["role": "system", "content": prompt],
                          ["role": "user", "content": String(decoding: task, as: UTF8.self)]]
         ]
-        body["response_format"] = configuration.isLoopback ? Self.structuredFormat : ["type": "json_object"]
+        body["response_format"] = configuration.isLoopback ? format : ["type": "json_object"]
         if configuration.endpoint.host?.lowercased() == "api.deepseek.com" { body["thinking"] = ["type": "disabled"] }
         var request = URLRequest(url: configuration.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: configuration.timeout)
         request.httpMethod = "POST"
@@ -68,7 +72,7 @@ public final class OpenAISceneClient: SceneInferenceProvider, @unchecked Sendabl
         return ["type": "json_schema", "json_schema": ["name": "task_scenarios", "strict": true, "schema": schema]]
     }
 
-    public static func decodeResponse(_ data: Data) throws -> SceneProfile {
+    static func messageContent(_ data: Data) throws -> Data {
         struct Envelope: Decodable {
             struct Choice: Decodable {
                 struct Message: Decodable { let content: String }
@@ -80,21 +84,30 @@ public final class OpenAISceneClient: SceneInferenceProvider, @unchecked Sendabl
         let decoder = JSONDecoder()
         guard data.count <= 250_000, let choice = (try? decoder.decode(Envelope.self, from: data))?.choices.first,
               choice.finish_reason == "stop" else { throw SceneInferenceError.invalidResponse }
-        let content = Data(choice.message.content.utf8)
+        return Data(choice.message.content.utf8)
+    }
+
+    public static func decodeResponse(_ data: Data) throws -> SceneProfile {
+        let content = try messageContent(data)
         guard let raw = try? JSONSerialization.jsonObject(with: content) as? [String: Any],
               Set(raw.keys) == ["theme","confidence","scenarios"], let items = raw["scenarios"] as? [[String: Any]],
               (2...4).contains(items.count), items.allSatisfy({ Set($0.keys) == scenarioFields }),
-              let profile = try? decoder.decode(SceneProfile.self, from: content), profile.isValid
+              let profile = try? JSONDecoder().decode(SceneProfile.self, from: content), profile.isValid
         else { throw SceneInferenceError.invalidResponse }
         return profile
     }
 
-    public func generate(title: String, subtasks: [String] = []) async throws -> SceneProfile {
+    func responseData(for request: URLRequest) async throws -> Data {
         try Task.checkCancellation()
-        let (data, response) = try await session.data(for: makeRequest(title: title, subtasks: subtasks))
+        let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw SceneInferenceError.invalidResponse }
         guard (200...299).contains(http.statusCode) else { throw SceneInferenceError.http(http.statusCode) }
+        return data
+    }
+
+    public func generate(title: String, subtasks: [String] = []) async throws -> SceneProfile {
+        let data = try await responseData(for: makeRequest(title: title, subtasks: subtasks))
         return try Self.decodeResponse(data)
     }
 }

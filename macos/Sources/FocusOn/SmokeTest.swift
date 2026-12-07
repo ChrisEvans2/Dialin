@@ -22,6 +22,7 @@ extension AppDelegate {
             do {
                 try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
                 if CommandLine.arguments.contains("--scenes-only") {
+                    try await checkDesktopPetPresentation(require: require)
                     try await checkSceneWorkflow(directory: directory, require: require)
                     try finish()
                     return
@@ -38,9 +39,10 @@ extension AppDelegate {
                     return
                 }
                 try checkRecordingPresentation(require: require)
+                try await checkDesktopPetPresentation(require: require)
                 let count = try await webView.evaluateJavaScript("document.querySelectorAll('.start-button').length") as? Int
                 try require(count == 1, "Bundled React UI loads in WKWebView without a server")
-                _ = try await webView.evaluateJavaScript("document.querySelector('.settings-button').click()")
+                _ = try await webView.evaluateJavaScript("document.querySelector('.monitor-status').click()")
                 try await Task.sleep(nanoseconds: 200_000_000)
                 _ = try await webView.evaluateJavaScript("document.querySelector('.camera-settings input').click()")
                 try await Task.sleep(nanoseconds: 200_000_000)
@@ -108,9 +110,13 @@ extension AppDelegate {
                     }
                 }
                 try await checkMenuBarPopover(directory: directory, require: require)
-                _ = try await webView.evaluateJavaScript("document.querySelector('.complete-task').click()")
-                try await Task.sleep(nanoseconds: 100_000_000)
-                try require(menuBar.tooltipText.contains("未设置任务") == true, "Completing a task clears the menu-bar task title")
+                minimizeToMenuBar()
+                menuBar.panel.completeButton.performClick(nil)
+                try await Task.sleep(nanoseconds: 250_000_000)
+                let completedTitle = try await webView.evaluateJavaScript("JSON.parse(localStorage.getItem('focus-on.v1')).history[0]?.title") as? String
+                try require(completedTitle == "读完这本书的两章" && menuBar.tooltipText.contains("未设置任务") && !window.isVisible,
+                            "Completing from the menu bar archives the current task without opening the main window")
+                showWindow()
                 let image = try await webView.takeSnapshot(configuration: nil)
                 if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
                     try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("native-window.png"))
@@ -260,8 +266,8 @@ extension AppDelegate {
         for _ in 0..<30 {
             visible = try await webView.evaluateJavaScript("""
             document.querySelector('.history-title')?.textContent === '验证历史任务' &&
-            getComputedStyle(document.querySelector('.workspace')).visibility === 'hidden' &&
-            document.querySelector('.history-page input') === null
+            document.querySelector('.home-page').hidden &&
+            document.querySelector('#task-history input') === null
             """) as? Bool == true
             if visible { break }
             try await Task.sleep(nanoseconds: 100_000_000)

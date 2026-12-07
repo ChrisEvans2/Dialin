@@ -19,9 +19,11 @@ for (const theme of ['light', 'dark']) {
     await page.clock.fastForward(930_000);
     await expect(page.locator('.dial-time')).toHaveText('04:30');
     await expect(page.locator('.session-controls button')).toHaveCount(1);
-    await expect(page.getByRole('button', { name: '跳过休息' })).toHaveCSS('background-color', restColor);
+    await expect(page.getByRole('button', { name: '跳过休息' })).toHaveCSS('color', restColor);
     await expect(page.locator('.dial-progress').last()).toHaveCSS('stroke', restColor);
     await page.screenshot({ path: `artifacts/break-${theme}.png` });
+    await expect(page.getByRole('textbox')).toHaveCount(0);
+    await page.getByRole('button', { name: '任务选项' }).click();
     await page.getByRole('textbox').fill('保留的草稿');
     await page.getByRole('button', { name: '跳过休息' }).click();
     await expect(page.locator('.dial-time')).toHaveText('15:00');
@@ -30,7 +32,7 @@ for (const theme of ['light', 'dark']) {
     await page.reload();
     await expect(page.locator('.dial-time')).toHaveText('15:00');
     await page.clock.fastForward(900_000);
-    await expect(page.locator('.app-footer strong')).toHaveText('1');
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!).stats.count)).toBe(1);
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!));
     expect(saved.tasks[0].focusSeconds).toBe(1800);
     expect(saved.stats.count).toBe(1);

@@ -17,6 +17,7 @@ final class ReminderController {
     private var dismissal: DispatchWorkItem?
     private var dismissAt = 0.0
     private(set) var message: String?
+    private(set) var gentle = false
     var isAnimating: Bool { animation?.isValid == true }
     var theme: PetTheme = .light {
         didSet {
@@ -31,7 +32,7 @@ final class ReminderController {
             guard let self, self.isShowing else { return }
             let message = self.message
             let remaining = max(0, self.dismissAt - ProcessInfo.processInfo.systemUptime)
-            self.hide(immediate: true); self.show(message: message, duration: remaining)
+            self.hide(immediate: true); self.show(message: message, duration: remaining, gentle: self.gentle)
         }
         motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
@@ -46,18 +47,26 @@ final class ReminderController {
         if let motionObserver { NSWorkspace.shared.notificationCenter.removeObserver(motionObserver) }
         panels.forEach { $0.orderOut(nil) }
     }
-    func show(message: String? = nil, duration: Double = 10) {
-        guard !isShowing || self.message != message else { return }
+    func show(message: String? = nil, duration: Double = 10, gentle: Bool = false) {
+        guard !isShowing || self.message != message || self.gentle != gentle else { return }
         hide(immediate: true)
         self.message = message
+        self.gentle = gentle
         generation += 1; isShowing = true; shownAt = ProcessInfo.processInfo.systemUptime
         // Keep the companion visible on external displays without moving or activating any app.
         panels = NSScreen.screens.map { screen in
-            let area = isPhaseReminder ? screen.visibleFrame : screen.frame
-            let size = isPhaseReminder ? PhaseReminderView.reminderSize : PetCompanionView.canvasSize
-            let frame = NSRect(x: isPhaseReminder ? area.maxX - size.width : area.midX - size.width / 2,
-                               y: isPhaseReminder ? (area.minY + area.height * 0.22).rounded() : area.midY - size.height / 2,
+            let frame: NSRect
+            if gentle {
+                let area = screen.visibleFrame
+                frame = NSRect(x: area.maxX - 142, y: area.minY + 12, width: 130, height: 100)
+            } else if isPhaseReminder {
+                let area = screen.visibleFrame, size = PhaseReminderView.reminderSize
+                frame = NSRect(x: area.maxX - size.width, y: (area.minY + area.height * 0.22).rounded(),
                                width: size.width, height: size.height)
+            } else {
+                let area = screen.frame, size = PetCompanionView.canvasSize
+                frame = NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height)
+            }
             let panel = PetPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
             panel.level = .floating
@@ -66,6 +75,7 @@ final class ReminderController {
             let bounds = NSRect(origin: .zero, size: frame.size)
             let pet: PetCompanionView = isPhaseReminder ? PhaseReminderView(frame: bounds, message: message ?? "") : PetCompanionView(frame: bounds)
             pet.theme = theme
+            pet.gentle = gentle
             pet.reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             panel.contentView = pet
             panel.alphaValue = 0; panel.orderFrontRegardless()
@@ -76,7 +86,7 @@ final class ReminderController {
             return panel
         }
         updateMotion()
-        if isPhaseReminder {
+        if isPhaseReminder || gentle {
             dismissAt = shownAt + duration
             let work = DispatchWorkItem { [weak self] in self?.hide() }
             dismissal = work
@@ -120,13 +130,17 @@ final class ReminderController {
         }
         let fading = panels
         for panel in fading { (panel.contentView as? PetCompanionView)?.returning = true; panel.contentView?.needsDisplay = true }
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.25
+        let fadeDuration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.0 : 0.25
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = fadeDuration
             fading.forEach { $0.animator().alphaValue = 0 }
-        }, completionHandler: { [weak self] in
+        }
+        // WindowServer can defer animation completions while the screen is locked.
+        // The panel's lifetime still ends at the native dismissal deadline.
+        DispatchQueue.main.asyncAfter(deadline: .now() + fadeDuration) { [weak self] in
             fading.forEach { $0.orderOut(nil) }
             if self?.generation == token { self?.panels.removeAll() }
-        })
+        }
     }
     var visible: Bool { isShowing }
 }

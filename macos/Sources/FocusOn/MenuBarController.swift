@@ -6,7 +6,7 @@ final class MenuBarController: NSObject {
     let item: NSStatusItem
     let panel = FocusPopoverView()
     private(set) var hoverWindow: MenuBarHoverWindow!
-    var onAction: ((String) -> Void)?
+    var onAction: ((String, String?) -> Void)?
     var uploadHost: String? {
         didSet {
             item.length = uploadHost == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
@@ -18,6 +18,7 @@ final class MenuBarController: NSObject {
     var dark = false { didSet { refresh() } }
     private var schedule: FocusSchedule?
     private var taskTitle = ""
+    private var currentTaskID: String?
     private var timer: Timer?
     private var awaitingPauseAcknowledgement = false
     // AppKit may omit status-button tracking events while this app is inactive.
@@ -53,6 +54,7 @@ final class MenuBarController: NSObject {
             self.performAction(state.isBreak && !state.finished ? "skip-break" : state.running ? "pause" : "toggle")
         }
         panel.onReset = { [weak self] in self?.performAction("reset") }
+        panel.onComplete = { [weak self] in self?.performAction("complete") }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
             guard let self, self.isShown else { return event }
             if event.type == .keyDown {
@@ -76,14 +78,15 @@ final class MenuBarController: NSObject {
         RunLoop.main.add(timer!, forMode: .common)
     }
 
-    func synchronize(_ schedule: FocusSchedule, taskTitle: String) {
-        guard schedule.isValid else { return }
+    func synchronize(_ schedule: FocusSchedule, taskTitle: String, currentTaskID: String?) {
+        guard schedule.isValid || schedule.isZeroDurationSetup else { return }
         if awaitingPauseAcknowledgement {
             guard !schedule.running else { return }
             awaitingPauseAcknowledgement = false
         }
         self.schedule = schedule
         self.taskTitle = taskTitle
+        self.currentTaskID = currentTaskID
         busy = false
         actionFailed = false
         actionTimeout?.cancel()
@@ -106,7 +109,7 @@ final class MenuBarController: NSObject {
         item.button?.setAccessibilityLabel("Focus On，\(text)" + (uploadHost.map { "，正在发送摄像头画面至 " + $0 } ?? ""))
         item.button?.setAccessibilityHelp("悬停控制计时；点击显示专注窗口")
         hoverWindow.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        panel.render(state, dark: dark, busy: busy)
+        panel.render(state, dark: dark, busy: busy, hasTask: currentTaskID != nil)
         if actionFailed { panel.statusLabel.stringValue = "未响应，请重试" }
     }
 
@@ -173,7 +176,10 @@ final class MenuBarController: NSObject {
         close()
     }
     private func performAction(_ action: String) {
-        guard !busy, action != "reset" || snapshot.hasSession else { return }
+        let state = snapshot
+        guard !busy, action != "toggle" || state.duration > 0,
+              action != "reset" || (state.hasSession && !state.isBreak),
+              action != "complete" || (currentTaskID != nil && !state.isBreak) else { return }
         busy = true
         actionFailed = false
         refresh()
@@ -185,11 +191,11 @@ final class MenuBarController: NSObject {
         }
         actionTimeout?.cancel(); actionTimeout = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
-        onAction?(action)
+        onAction?(action, action == "complete" ? currentTaskID : nil)
     }
 
     static func displaySnapshot(schedule: FocusSchedule?, taskTitle: String, at now: Double) -> MenuBarSnapshot {
-        let valid = schedule?.isValid == true ? schedule : nil
+        let valid = (schedule?.isValid == true || schedule?.isZeroDurationSetup == true) ? schedule : nil
         let state = MenuBarSnapshot.make(schedule: valid, taskTitle: taskTitle, at: now)
         guard let valid, state.finished else { return state }
         // Present the dial's ready state even if a hidden WebKit hasn't acknowledged the deadline yet.
@@ -199,7 +205,8 @@ final class MenuBarController: NSObject {
     }
 
     static func summary(schedule: FocusSchedule?, taskTitle: String, at now: Double) -> String {
-        summary(displaySnapshot(schedule: schedule, taskTitle: taskTitle, at: now), configured: schedule?.isValid == true)
+        summary(displaySnapshot(schedule: schedule, taskTitle: taskTitle, at: now),
+                configured: schedule?.isValid == true || schedule?.isZeroDurationSetup == true)
     }
 
     private static func summary(_ state: MenuBarSnapshot, configured: Bool) -> String {

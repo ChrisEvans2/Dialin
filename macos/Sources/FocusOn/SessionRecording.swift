@@ -11,14 +11,22 @@ final class SessionRecording {
     let coordinator: RecordingCoordinator
     let store: RecordingStore
     let desktop: DesktopSignalCollector?
+    var activityLists: ActivityLists {
+        get { coordinator.activityLists }
+        set { coordinator.activityLists = newValue; desktop?.activityLists = newValue }
+    }
     private var desktopRound: String?
+    var cancelTitleRequests: (() -> Void)?
+    private var titleTask: String?
+    private var titleProfile: SceneProfile?
     private let writerLock: Int32
     private let onStatus: (String, String) -> Void
     private var lastStatus = ""
     private var shownPilotID: String?
     private var timerActivity: NSObjectProtocol?
 
-    init(url: URL, rules: RecordingRules, foregroundApp: @escaping () -> String? = ForegroundApplication.bundleID,
+    init(url: URL, rules: RecordingRules,
+         sampleDesktop: @escaping (Double) -> (String?, DesktopFeatures?) = { _ in (ForegroundApplication.bundleID(), nil) },
          desktop: DesktopSignalCollector? = nil, onStatus: @escaping (String, String) -> Void) throws {
         self.store = try RecordingStore(url: url)
         self.desktop = desktop
@@ -35,7 +43,7 @@ final class SessionRecording {
                 let (appID, features) = desktop.sample(at: uptime)
                 return (appID, features)
             })
-        } else { coordinator = RecordingCoordinator(store: store, rules: rules, foregroundApp: foregroundApp) }
+        } else { coordinator = RecordingCoordinator(store: store, rules: rules, sampleDesktop: sampleDesktop) }
     }
 
     deinit {
@@ -46,8 +54,10 @@ final class SessionRecording {
     static func rules(environment: [String: String]) -> RecordingRules {
         let target = environment["FOCUS_ON_WATCH_APP"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         let app = target.flatMap { $0.isEmpty ? nil : $0 }
-        let pilot = app != nil && environment["FOCUS_ON_REMINDER_STRATEGY"] == "dwell"
-        return RecordingRules(watchedApp: app ?? "com.apple.finder", strategy: pilot ? .dwell : .legacy)
+        if let app {
+            return RecordingRules(watchedApp: app, strategy: environment["FOCUS_ON_REMINDER_STRATEGY"] == "dwell" ? .dwell : .legacy)
+        }
+        return RecordingRules()
     }
 
     private func publish(_ code: String, _ message: String) {
@@ -63,7 +73,14 @@ final class SessionRecording {
             guard schedule.running, schedule.phases[point.index].kind == "focus", let id = schedule.sessionId else { return nil }
             return "\(id)#\(point.index)"
         }
+        if round != desktopRound || schedule.taskId != titleTask || schedule.sceneProfile != titleProfile {
+            cancelTitleRequests?()
+            titleTask = schedule.taskId
+            titleProfile = schedule.sceneProfile
+        }
         if round != desktopRound {
+            hidePilot()
+            shownPilotID = nil
             desktop?.stop()
             if round != nil { desktop?.start() }
             desktopRound = round
@@ -73,16 +90,26 @@ final class SessionRecording {
             try coordinator.update(schedule: schedule, at: now, uptime: uptime, vision: vision, classification: classification)
             let tracking = round != nil
             publish(tracking ? "recording" : "idle", tracking ? "正按秒在本机记录前台应用标识" : "专注期间在本机记录前台应用标识")
-            guard tracking, coordinator.strategy == .dwell, let id = coordinator.proposedReminderID else {
+            guard let round, coordinator.strategy != .legacy else {
                 hidePilot()
                 return nil
             }
-            guard shownPilotID != id else { return nil }
-            pilotPet.show()
+            let strong = coordinator.proposedReminderID
+            let budget = coordinator.strategy == .desktop ? coordinator.proposedBudgetID : nil
+            guard let id = strong ?? budget, id.hasPrefix(round + "/") else {
+                if !pilotPet.gentle { hidePilot() }
+                return nil
+            }
+            if shownPilotID == id {
+                if strong != nil, !pilotPet.visible { pilotPet.show() }
+                return nil
+            }
+            let gentle = strong == nil
+            pilotPet.show(duration: gentle ? 3 : 10, gentle: gentle)
             guard !pilotPet.panels.isEmpty else { return nil }
             shownPilotID = id
-            shown(id: id, source: coordinator.ruleVersion, at: now)
-            return id
+            shown(id: id, source: coordinator.ruleVersion + (gentle ? "-budget" : ""), at: now)
+            return strong
         } catch {
             hidePilot()
             publish("error", "本机记录暂不可用：\(error.localizedDescription)")
@@ -96,6 +123,7 @@ final class SessionRecording {
     }
 
     func suspend(at time: Double) {
+        cancelTitleRequests?()
         desktop?.stop(); desktopRound = nil
         setTimerActivity(false)
         hidePilot()
@@ -107,7 +135,6 @@ final class SessionRecording {
 
     private func hidePilot() {
         if pilotPet.visible { pilotPet.hide(immediate: true) }
-        shownPilotID = nil
     }
 
     private func setTimerActivity(_ running: Bool) {

@@ -6,7 +6,7 @@ import FocusStorage
 public final class RecordingCoordinator {
     private final class Active {
         let round: RecordedRound
-        var engine: DwellRule
+        var engine: RecordingRuleEngine
         var taskID: String?
         var profileTaskID: String?
         var profile: SceneProfile?
@@ -27,7 +27,7 @@ public final class RecordingCoordinator {
             anchorUptime = uptime
             lastWall = time
             lastUptime = uptime
-            engine = DwellRule(rules: round.rules)
+            engine = RecordingRuleEngine(rules: round.rules)
             for tick in recording.features { _ = engine.ingest(tick) }
         }
 
@@ -47,7 +47,10 @@ public final class RecordingCoordinator {
     }
 
     private let store: RecordingStore
-    private let rules: RecordingRules
+    public var nextRules: RecordingRules
+    public var activityLists = ActivityLists()
+    public var resolveTitle: ((FocusSchedule, String?, DesktopFeatures?, ActivityLists, Double) -> TitleAssessment?)?
+    public var attentionWindows: AttentionWindows? { active?.engine.windows }
     private let sampleDesktop: (Double) -> (String?, DesktopFeatures?)
     private var active: Active?
     private var previousSchedule: FocusSchedule?
@@ -60,23 +63,29 @@ public final class RecordingCoordinator {
         let second: Int
     }
     private var pendingReminders: [PendingReminder] = []
-    public var ruleVersion: String { active?.round.rules.version ?? rules.version }
+    public var ruleVersion: String { active?.round.rules.version ?? nextRules.version }
     public var strategy: ReminderStrategy { active?.round.rules.strategy ?? .legacy }
     public var proposedReminderID: String? {
         guard let active, active.status == "running", !active.breakBefore,
-              let segment = active.engine.current, segment.proposedAtSecond != nil else { return nil }
-        return "\(active.round.id)/\(segment.id)"
+              let segmentID = active.engine.strongSegmentID else { return nil }
+        return "\(active.round.id)/\(segmentID)"
+    }
+    public var proposedBudgetID: String? {
+        guard let active, active.status == "running", !active.breakBefore,
+              let segment = active.engine.current, let notice = segment.budgetNotices?.last,
+              notice.second == segment.endSecond - 1 else { return nil }
+        return "\(active.round.id)/\(notice.id)"
     }
 
     public init(store: RecordingStore, rules: RecordingRules = .init(), foregroundApp: @escaping () -> String?) {
         self.store = store
-        self.rules = rules
+        self.nextRules = rules
         self.sampleDesktop = { _ in (foregroundApp(), nil) }
     }
 
     public init(store: RecordingStore, rules: RecordingRules, sampleDesktop: @escaping (Double) -> (String?, DesktopFeatures?)) {
         self.store = store
-        self.rules = rules
+        self.nextRules = rules
         self.sampleDesktop = sampleDesktop
     }
 
@@ -124,7 +133,7 @@ public final class RecordingCoordinator {
         if active == nil || active?.status == "paused" {
             let recording = try store.openRound(id: id, sessionID: sessionID, phaseIndex: position.index,
                                                 taskID: schedule.taskId, start: time - position.elapsed, now: time,
-                                                duration: schedule.phases[position.index].seconds, rules: rules)
+                                                duration: schedule.phases[position.index].seconds, rules: nextRules)
             guard recording.round.status != "ended" else { return }
             guard RecordingRules.supportedVersions.contains(recording.round.rules.version) else {
                 throw RecordingError("本轮使用了不支持的规则版本")
@@ -144,9 +153,13 @@ public final class RecordingCoordinator {
         }
         guard second >= (active.engine.current?.endSecond ?? 0) else { return }
         let (appID, desktop) = sampleDesktop(uptime)
+        let usesDesktopRules = active.round.rules.version == RecordingRules.currentVersion
+        let mark = usesDesktopRules ? activityLists.mark(appID: appID, domain: desktop?.availableDomain) : nil
+        let title = usesDesktopRules ? resolveTitle?(schedule, appID, desktop, activityLists, time) : nil
         let tick = FeatureTick(second: second, observedAt: time, uptime: uptime, appID: appID,
                                breakBefore: active.breakBefore, vision: vision, classification: classification,
-                               desktop: desktop, taskId: schedule.taskId, subtaskId: schedule.subtaskId, sceneProfile: schedule.sceneProfile)
+                               desktop: desktop, taskId: schedule.taskId, subtaskId: schedule.subtaskId, sceneProfile: schedule.sceneProfile,
+                               activityMark: mark, titleAssessment: title)
         var next = active.engine
         let changes = next.ingest(tick)
         if try store.append(tick, segments: changes, to: id) {

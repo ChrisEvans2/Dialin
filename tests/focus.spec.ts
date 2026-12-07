@@ -1,26 +1,30 @@
 import { test, expect } from '@playwright/test';
 import { makePlan, sessionView, angleDelta } from '../src/session';
 
-test('start submits a draft, animates the task layout and keeps pause drafts untouched', async ({ page }) => {
+test('starting with a draft centers the focus layout and pausing preserves drafts', async ({ page }) => {
   await page.goto('/');
   const before = await page.locator('.timer-section').boundingBox();
   await page.getByRole('textbox').fill('  写完产品说明  ');
   await page.getByRole('button', { name: '开始任务' }).click();
   await expect(page.getByRole('heading', { name: '写完产品说明' })).toBeVisible();
-  await expect(page.getByRole('textbox')).toHaveValue('');
+  await expect(page.getByRole('textbox')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '暂停任务' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重置计时' })).toBeHidden();
   await page.waitForTimeout(650);
   const after = await page.locator('.timer-section').boundingBox();
   expect(after!.width).toBeLessThan(before!.width);
-  expect(after!.x).toBeGreaterThan(before!.x);
+  expect(after!.x + after!.width / 2).toBeCloseTo(before!.x + before!.width / 2);
   await page.screenshot({ path: 'artifacts/click-start-task.png' });
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!));
   expect(saved.tasks).toHaveLength(1);
   expect(saved.session.taskId).toBe(saved.tasks[0].id);
   expect(saved.session.startedAt).not.toBeNull();
+  await page.getByRole('button', { name: '任务选项' }).click();
+  await expect(page.getByRole('textbox')).toHaveValue('');
   await page.getByRole('textbox').fill('下一个任务草稿');
   await page.getByRole('button', { name: '暂停任务' }).click();
   await expect(page.getByRole('textbox')).toHaveValue('下一个任务草稿');
+  await expect(page.getByRole('button', { name: '重置计时' })).toBeVisible();
   await expect(page.locator('.queue-item')).toHaveCount(0);
   await page.getByRole('textbox').fill('');
   await page.getByRole('button', { name: '继续任务' }).click();
@@ -91,6 +95,14 @@ test('mouse-opened settings and history leave no focus ring; keyboard navigation
   await expect(history).toHaveCSS('outline-style', 'solid');
   await page.getByRole('textbox').click();
   await expect(history).toHaveCSS('outline-style', 'none');
+
+  await settings.click();
+  await page.evaluate(() => {
+    document.querySelector('dialog')?.close();
+    document.querySelector<HTMLButtonElement>('.settings-button')?.click();
+  });
+  await expect(closeSettings).toBeFocused();
+  await expect(page.getByRole('tabpanel')).toHaveAccessibleName('外观');
 });
 
 test('selected total includes breaks; split only at 35; split blocks stay within 25', () => {
@@ -127,8 +139,7 @@ test('empty and task layouts, keyboard submission, persistence and completion', 
   await expect(page.locator('.tick.major')).toHaveCount(12);
   await page.screenshot({ path: 'artifacts/empty-state.png', fullPage: true });
   const before = await page.locator('.timer-section').boundingBox();
-  const composerBefore = await page.locator('.composer-section').boundingBox();
-  const actionBefore = await page.locator('.start-button').boundingBox();
+
   await page.getByLabel('当前要专注的任务').fill('完成 Focus On 的首页设计');
   await page.getByLabel('当前要专注的任务').press('Enter');
   await expect(page.getByRole('heading', { name: '完成 Focus On 的首页设计' })).toBeVisible();
@@ -136,10 +147,11 @@ test('empty and task layouts, keyboard submission, persistence and completion', 
   const after = await page.locator('.timer-section').boundingBox();
   expect(after!.width).toBeLessThan(before!.width);
   expect(after!.x).toBeGreaterThan(before!.x);
-  expect(await page.locator('.composer-section').boundingBox()).toEqual(composerBefore);
-  expect(await page.locator('.start-button').boundingBox()).toEqual(actionBefore);
-  const task = await page.locator('.task-section').boundingBox();
-  expect(task!.width).toBeGreaterThan(after!.width * 1.5);
+  const composer = (await page.locator('.composer-section').boundingBox())!;
+  const start = (await page.locator('.start-button').boundingBox())!;
+  expect(composer.x + composer.width).toBeLessThan(after!.x);
+  expect(start.x + start.width / 2).toBeCloseTo(after!.x + after!.width / 2, 0);
+  expect(start.y).toBeGreaterThan(after!.y + after!.height);
   await page.screenshot({ path: 'artifacts/task-state.png', fullPage: true });
   await page.reload();
   await expect(page.getByRole('heading', { name: '完成 Focus On 的首页设计' })).toBeVisible();
@@ -196,15 +208,15 @@ test('timer pauses, reloads and advances into break and second focus', async ({ 
   await expect(slider).toHaveAttribute('aria-valuenow', '55');
   await expect(page.locator('.dial-time')).toHaveText('55:00');
   await expect(page.getByRole('button', { name: '重置计时' })).toBeHidden();
-  await expect(page.locator('.app-footer strong')).toHaveText('1');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!).stats.count)).toBe(1);
   await page.reload();
-  await expect(page.locator('.app-footer strong')).toHaveText('1');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!).stats.count)).toBe(1);
   await expect(slider).toHaveAttribute('aria-valuenow', '55');
   await slider.press('PageDown');
   await expect(page.locator('.dial-time')).toHaveText('50:00');
   await page.getByRole('button', { name: '开始任务' }).click();
   await expect(page.locator('.dial-time')).toHaveText('22:30');
-  await expect(page.locator('.app-footer strong')).toHaveText('1');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!).stats.count)).toBe(1);
 });
 
 test('an already settled timer from an older save opens ready for a new round', async ({ page }) => {
@@ -221,7 +233,7 @@ test('an already settled timer from an older save opens ready for a new round', 
   await expect(slider).toHaveAttribute('aria-valuenow', '20');
   await expect(page.locator('.dial-time')).toHaveText('20:00');
   await expect(page.getByRole('heading', { name: '整理笔记' })).toBeVisible();
-  await expect(page.locator('.app-footer strong')).toHaveText('3');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!).stats.count)).toBe(3);
   await page.getByRole('button', { name: '增加 5 分钟' }).click();
   await expect(slider).toHaveAttribute('aria-valuenow', '25');
   await page.getByRole('button', { name: '开始任务' }).click();
@@ -237,6 +249,12 @@ test('settings, queue, smaller windows and reduced motion', async ({ page }) => 
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
+  const appearance = page.getByRole('tab', { name: '外观' });
+  await appearance.press('ArrowRight');
+  await expect(page.getByRole('tab', { name: '专注提醒' })).toBeFocused();
+  await expect(page.getByRole('tabpanel')).toHaveAccessibleName('专注提醒');
+  await page.keyboard.press('Home');
+  await expect(appearance).toBeFocused();
   await page.getByRole('switch').check();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).not.toBeVisible();
@@ -244,8 +262,8 @@ test('settings, queue, smaller windows and reduced motion', async ({ page }) => 
   await page.getByRole('button', { name: '添加任务', exact: true }).click();
   await page.getByLabel('添加下一个任务').fill('整理阅读笔记');
   await page.getByRole('button', { name: '添加任务', exact: true }).click();
-  await page.getByRole('button', { name: '整理阅读笔记', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '整理阅读笔记' })).toBeVisible();
+  await page.getByRole('button', { name: '下一项 整理阅读笔记', exact: true }).press('Enter');
+  await expect(page.getByRole('heading', { name: '整理阅读笔记' })).toBeFocused();
   for (const width of [1440, 1024, 820, 375]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -270,9 +288,10 @@ test('Mac compact viewport fits, long tasks never overlap the composer', async (
   await page.getByLabel('添加下一个任务').fill('接下来整理笔记');
   await page.getByRole('button', { name: '添加任务', exact: true }).click();
   await page.waitForTimeout(600);
-  const section = await page.locator('.task-section').boundingBox();
-  const composer = await page.locator('.composer-section').boundingBox();
-  expect(composer!.y).toBeGreaterThan(section!.y + section!.height);
+  const title = (await page.locator('.task-title').boundingBox())!;
+  const composer = (await page.locator('.composer-section').boundingBox())!;
+  expect(composer.y).toBeGreaterThan(title.y + title.height);
+  expect(composer.x + composer.width).toBeLessThan((await page.locator('.timer-section').boundingBox())!.x);
 });
 
 
@@ -280,14 +299,15 @@ test('queue is four single-line rows, only overflowing queues show a bottom shad
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto('/');
-  const input = page.getByPlaceholder('接下来要做什么');
-  const originalComposer = await page.locator('.composer-section').boundingBox();
-  const originalButton = await page.locator('.start-button').boundingBox();
+  const input = page.locator('#task-input');
   const titles = ['当前任务', '这是一项非常长的接下来要做的任务'.repeat(7), '22', '33', '44', '55'];
   for (let i = 0; i < titles.length; i++) {
     await input.fill(titles[i]); await input.press('Enter');
-    if (i === 4) await expect(page.locator('.queue')).not.toHaveClass(/has-more/);
+
   }
+  await expect(page.getByRole('region', { name: '接下来要做的任务' })).toBeHidden();
+  await expect(page.locator('.next-task')).toHaveAttribute('title', titles[1]);
+  await page.getByRole('button', { name: '待办队列' }).click();
   await expect(page.locator('.queue')).toHaveClass(/has-more/);
   const list = await page.locator('.queue-list').boundingBox();
   const row = await page.locator('.queue-item').first().boundingBox();
@@ -296,8 +316,7 @@ test('queue is four single-line rows, only overflowing queues show a bottom shad
   expect(await text.evaluate(el => getComputedStyle(el).whiteSpace)).toBe('nowrap');
   expect(await text.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
   await expect(page.locator('.queue-select').first()).toHaveAttribute('title', titles[1]);
-  expect(await page.locator('.composer-section').boundingBox()).toEqual(originalComposer);
-  expect(await page.locator('.start-button').boundingBox()).toEqual(originalButton);
+
   await page.screenshot({ path: 'artifacts/queue-overflow.png', fullPage: true });
   await page.locator('.queue-list').evaluate(el => { el.scrollTop = el.scrollHeight; });
   await expect(page.locator('.queue')).not.toHaveClass(/has-more/);
@@ -328,7 +347,7 @@ test('60 minutes traverses three focus blocks and two breaks in exactly one hour
   }
   await expect(page.locator('[role="status"]').first()).toHaveText('第 3 段专注进行中');
   await page.clock.fastForward(1000_000);
-  await expect(page.locator('.app-footer strong')).toHaveText('1');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('focus-on.v1')!).stats.count)).toBe(1);
   await expect(page.locator('.dial-outcome')).toHaveCount(0);
 });
 
