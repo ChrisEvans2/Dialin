@@ -118,7 +118,7 @@ public struct FeatureTick: Codable, Equatable {
 
 /// Half-open bounds in active seconds of the focus phase.
 public struct RecordingSegment: Codable, Equatable {
-    public enum Kind: String, Codable { case app, unknown }
+    public enum Kind: String, Codable { case app, unknown, away }
     public let startSecond: Int
     public var endSecond: Int
     public let kind: Kind

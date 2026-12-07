@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import WebKit
 import FocusCore
@@ -52,14 +53,16 @@ func checkDesktopPetPresentation(require: (Bool, String) throws -> Void) async t
     let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: scratch) }
     var time = 0.0, domain = "reddit.com"
+    var app = "com.apple.Safari", activations = 0, blockedSwitches = 0
     let manager = FocusSessionManager(epochTime: { time }, uptime: { time }, automaticTicks: false)
     let recorder = try SessionRecording(url: scratch.appendingPathComponent("desktop.sqlite3"), rules: RecordingRules(),
         sampleDesktop: { _ in
-            var desktop = DesktopFeatures()
+            var desktop = DesktopFeatures(appSwitches: activations)
+            desktop.blockedAppSwitches = blockedSwitches
             desktop.domainStatus = .available
             desktop.domain = domain
-            return ("com.apple.Safari", desktop)
-        }) { _, _ in }
+            return (app, desktop)
+        }, clock: { time }) { _, _ in }
     manager.recording = recorder
     defer { manager.shutdown() }
     let phases = [FocusPhase(kind: "focus", seconds: 121), FocusPhase(kind: "break", seconds: 3), FocusPhase(kind: "focus", seconds: 180)]
@@ -76,7 +79,7 @@ func checkDesktopPetPresentation(require: (Bool, String) throws -> Void) async t
                 "Shadow mode records a weak-budget candidate without presenting a pet")
     advance(120...243)
     manager.tick()
-    try require(recorder.pilotPet.visible && recorder.pilotPet.gentle && !recorder.pilotPet.panels.isEmpty &&
+    try require(recorder.pilotPet.visible && recorder.pilotPet.gentle && recorder.pilotPet.feedbackPanels.isEmpty && !recorder.pilotPet.panels.isEmpty &&
                 recorder.pilotPet.panels.allSatisfy { $0.ignoresMouseEvents && !$0.canBecomeKey } && events.isEmpty,
                 "The next phase shows one nonactivating budget expression without counting a strong distraction")
     let gentlePanels = recorder.pilotPet.panels
@@ -97,6 +100,54 @@ func checkDesktopPetPresentation(require: (Bool, String) throws -> Void) async t
     try require(!recorder.pilotPet.visible && shadow.reminders.isEmpty && saved.reminders.map(\.second) == [119, 135] &&
                 saved.reminders.first?.id == "desktop#2/budget-119" && saved.reminders.last?.id == events.first,
                 "Allowed activity dismisses the pet and SQLite distinguishes the actual expression and strong reminder")
+    domain = "tiktok.com"
+    advance(263...279)
+    let keyWindow = NSApp.keyWindow
+    let actionPanels = recorder.pilotPet.feedbackPanels
+    let buttons = actionPanels.first?.contentView?.subviews
+        .compactMap { $0 as? NSStackView }.first?.arrangedSubviews.compactMap { $0 as? NSButton } ?? []
+    try require(actionPanels.count == recorder.pilotPet.panels.count && !actionPanels.isEmpty &&
+                actionPanels.allSatisfy { !$0.ignoresMouseEvents && !$0.canBecomeKey && !$0.canBecomeMain &&
+                    $0.styleMask.contains(.nonactivatingPanel) && $0.frame.size == ReminderFeedbackView.size } &&
+                recorder.pilotPet.panels.allSatisfy(\.ignoresMouseEvents) &&
+                buttons.map(\.title) == ["回去专注", "我在专注"] &&
+                buttons.allSatisfy { $0.acceptsFirstMouse(for: nil) && !$0.needsPanelToBecomeKey },
+                "Only the nonactivating action bubble accepts clicks")
+    buttons.first { $0.title == "我在专注" }?.performClick(nil)
+    buttons.first { $0.title == "回去专注" }?.performClick(nil)
+    advance(280...285)
+    let feedback = try recorder.store.recording("desktop#2").labels
+    try require(!recorder.pilotPet.visible && recorder.pilotPet.feedbackPanels.isEmpty &&
+                actionPanels.allSatisfy { !$0.isVisible } && NSApp.keyWindow === keyWindow &&
+                feedback.count == 1 && feedback.first?.segmentID == "s154" && feedback.first?.value == "focused",
+                "Clicking a strong reminder records one answer, keeps keyboard focus and suppresses that episode")
+    func actions() -> [NSButton] {
+        recorder.pilotPet.feedbackPanels.first?.contentView?.subviews
+            .compactMap { $0 as? NSStackView }.first?.arrangedSubviews.compactMap { $0 as? NSButton } ?? []
+    }
+    recorder.coordinator.nextRules = RecordingRules(switchThreshold: 2, strategy: .desktop)
+    recorder.activityLists = ActivityLists(blocked: ["test.first", "test.second"])
+    domain = "work.example"
+    app = "test.first"
+    time = 286
+    manager.synchronize(FocusSchedule(running: true, startedAt: time, elapsed: 0,
+        phases: [.init(kind: "focus", seconds: 50)], monitoring: false, sessionId: "feedback-switch"))
+    app = "test.second"
+    advance(287...287)
+    app = "test.first"
+    advance(288...288)
+    let original = actions()
+    app = "test.second"; activations = 3; blockedSwitches = 1
+    advance(289...289)
+    let replacement = actions()
+    original.last?.performClick(nil)
+    let stale = try recorder.store.recording("feedback-switch#0")
+    replacement.first?.performClick(nil)
+    let latest = try recorder.store.recording("feedback-switch#0")
+    try require(!original.isEmpty && !replacement.isEmpty && original.last !== replacement.last && stale.labels.isEmpty &&
+                latest.reminders.map(\.id) == ["feedback-switch#0/s2", "feedback-switch#0/s3"] &&
+                latest.labels.first?.segmentID == "s3" && latest.labels.first?.value == "distracted",
+                "A replacement strong alert discards stale buttons and writes feedback to the new segment")
 }
 
 extension AppDelegate {
@@ -133,6 +184,21 @@ extension AppDelegate {
         try require(completed.round.status == "ended" && completed.features.count >= 3 &&
                     completed.segments.contains { $0.reason == "missing-samples" } && replay == completed.segments,
                     "The finished round retains its real samples and replays its unobserved gap")
+        _ = try await webView.evaluateJavaScript("document.querySelector('.recap-trigger').click()")
+        let recap = try await recordingUIShows("""
+            document.querySelector('.recap-dialog[open] .recap-summary')?.textContent.includes('实际时长 25 分钟')
+            """)
+        try require(recap, "The bundled end-of-round recap loads the native timeline and actual duration")
+        _ = try await webView.evaluateJavaScript("""
+            document.querySelector('.recap-clips header button').click()
+            """)
+        try require(try await recordingUIShows("!!document.querySelector('.recap-actions button')"),
+                    "Observed fragments can be labeled from the complete list")
+        _ = try await webView.evaluateJavaScript("document.querySelector('.recap-actions button').click()")
+        try require(try await recordingUIShows("document.querySelector('.recap-label')?.textContent === '已标为专注'") &&
+                    store.recording(id).labels.first?.value == "focused",
+                    "Feedback in the bundled recap is acknowledged after the selected segment is saved to SQLite")
+        _ = try await webView.evaluateJavaScript("document.querySelector('.recap-heading button').click()")
         _ = try await webView.evaluateJavaScript("document.querySelector('.history-toggle').click()")
         let history = try await recordingUIShows("document.querySelector('.home-page').hidden && document.querySelectorAll('.chart-day').length === 7")
         try require(history, "The toolbar opens the dated seven-day history in the bundled app")

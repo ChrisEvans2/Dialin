@@ -4,6 +4,7 @@ import { MotionConfig } from 'motion/react';
 import { ChartBar, GearSix, ListChecks, Minus } from '@phosphor-icons/react';
 import { FocusWorkspace } from './FocusWorkspace';
 import { HistoryPanel } from './HistoryPanel';
+import { FocusRecapButton } from './recap/FocusRecap';
 import { SettingsDialog, type SettingsSelection, type SettingsTab } from './SettingsDialog';
 import { sessionView } from './session';
 import { useSessionClock } from './useSessionClock';
@@ -37,6 +38,11 @@ function App() {
   const locked = !!state.session && !state.session.done;
   const view = sessionView(state.session, state.minutes, now);
   const resting = locked && view.phase.kind === 'break';
+  const reviewPhase = resting ? view.index - 1 : state.session?.done ? view.index : undefined;
+  const recapRound = isNative() && !historyOpen
+    ? state.session?.id && reviewPhase !== undefined ? state.session.id + '#' + reviewPhase
+      : !state.session ? state.finishedRound : undefined
+    : undefined;
   const current = state.tasks[0];
   const currentID = current?.id;
   const phaseKey = state.session ? `${view.index}:${state.session.done}` : '';
@@ -54,14 +60,18 @@ function App() {
 
   useNativeDistractions(event => dispatch({ type: 'distraction', ...event }));
 
+  function completeTask(id: string, time: number) {
+    dispatch({ type: 'complete', id, now: time });
+    setNotice('任务已完成');
+  }
+
   useEffect(() => {
     const control = (event: Event) => {
       if (!isNative()) return;
       const detail = (event as CustomEvent<{ action?: string; taskID?: string }>).detail;
       const time = Date.now();
       if (detail?.action === 'complete' && currentID && detail.taskID === currentID) {
-        dispatch({ type: 'complete', id: currentID, now: time });
-        setNotice('任务已完成');
+        completeTask(currentID, time);
       } else if (detail?.action === 'toggle' || detail?.action === 'reset' || detail?.action === 'skip-break') {
         setNow(time);
         // Menu-bar controls affect the saved session without submitting an unfinished draft.
@@ -121,7 +131,7 @@ function App() {
   }
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (preferences || event.isComposing || event.defaultPrevented) return;
+      if (preferences || event.isComposing || event.defaultPrevented || document.querySelector('.recap-dialog[open]')) return;
       if (historyOpen && event.key === 'Escape') { event.preventDefault(); closeHistory(); return; }
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); toggle(); }
     };
@@ -161,7 +171,8 @@ function App() {
         <FocusWorkspace tasks={state.tasks} minutes={state.minutes} view={view} locked={locked} running={running} resting={resting}
           taskOptionsOpen={taskOptionsOpen} draft={draft} onDraftChange={setDraft} onSubmit={() => submitDraft(Date.now())}
           onToggle={toggle} onReset={() => { dispatch({ type: 'reset', now: Date.now() }); setNotice('计时已重置'); }}
-          onComplete={id => { dispatch({ type: 'complete', id, now: Date.now() }); setNotice('任务已完成'); }}
+          onComplete={id => completeTask(id, Date.now())}
+          recap={recapRound ? <FocusRecapButton key={recapRound} roundID={recapRound} /> : undefined}
           scene={scene} scenePending={!!window.__FOCUS_NATIVE_SCENES__ && !sceneSettings} dispatch={dispatch} />
       </div>
       {historyOpen && <HistoryPanel tasks={state.history} active={state.tasks} freeSpans={state.freeSpans} live={running}

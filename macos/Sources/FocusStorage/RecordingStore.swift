@@ -146,7 +146,7 @@ public final class RecordingStore {
         }
     }
 
-    private func readTimeline(_ key: [Binding]) throws -> (segments: [RecordingSegment], reminders: [ShownReminder]) {
+    func readTimeline(_ key: [Binding]) throws -> (segments: [RecordingSegment], reminders: [ShownReminder]) {
         let segments = try db.query("SELECT segment FROM segments WHERE round_id=? ORDER BY start_second", key) {
             try decoder.decode(RecordingSegment.self, from: Data($0.string(0).utf8))
         }

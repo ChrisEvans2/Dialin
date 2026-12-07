@@ -9,6 +9,7 @@ type TrackedSession = Session & { id: string; taskId: string | null; creditedFoc
 export type State = {
   minutes: number; tasks: Task[]; history: HistoryTask[]; session: TrackedSession | null;
   stats: { day: string; count: number }; sound: boolean; freeSpans: FocusSpan[];
+  finishedRound?: string;
 };
 export type Action =
   | { type: 'request-scenes'; id: string }
@@ -67,6 +68,8 @@ export function restoreState(saved: unknown): State {
     };
   }
   return { ...initial, minutes: clampMinutes(data.minutes), tasks, history, freeSpans: restoreSpans(data.freeSpans), session, sound: data.sound === true,
+    ...(typeof data.finishedRound === 'string' && data.finishedRound.length <= 256 && /#[02468]$/.test(data.finishedRound)
+      ? { finishedRound: data.finishedRound } : {}),
     stats: typeof data.stats?.day === 'string' && Number.isInteger(data.stats.count) && data.stats.count >= 0 ? data.stats : initial.stats };
 }
 
@@ -156,8 +159,15 @@ export function reducer(state: State, action: Action): State {
       if (!state.tasks.some(t => t.id === action.id)) return state;
       const next = settle(state, action.now);
       const { sceneRequested: _requested, ...task } = next.tasks.find(t => t.id === action.id)!;
+      const session = next.session?.taskId === task.id ? next.session : null;
+      let finishedRound = next.finishedRound;
+      if (session) {
+        const view = sessionView(session, state.minutes, action.now);
+        const phase = view.phase.kind === 'break' ? view.index - 1 : view.index;
+        finishedRound = session.id + '#' + phase;
+      }
       return { ...next, tasks: next.tasks.filter(t => t.id !== action.id),
-        session: next.session?.taskId === task.id ? null : next.session,
+        session: session ? null : next.session, finishedRound,
         history: [{ ...task, completedAt: action.now }, ...next.history] };
     }
     case 'sound': return { ...state, sound: action.enabled };
@@ -185,7 +195,7 @@ export function reducer(state: State, action: Action): State {
       if (!s || s.done) {
         // A fresh session needs at least one minute; native controls reach here too.
         if (next.minutes < 1) return next;
-        return { ...next, session: { id: action.sessionId ?? String(action.now), taskId: next.tasks[0]?.id ?? null,
+        return { ...next, finishedRound: undefined, session: { id: action.sessionId ?? String(action.now), taskId: next.tasks[0]?.id ?? null,
           creditedFocusSeconds: 0, distractionIDs: [], minutes: next.minutes, elapsed: 0, startedAt: action.now, done: false } };
       }
       return { ...next, session: { ...s, elapsed: elapsedAt(s, action.now), startedAt: s.startedAt === null ? action.now : null } };

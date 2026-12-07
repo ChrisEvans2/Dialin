@@ -274,6 +274,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             historyReader?.read(requestID: requestID, roundID: command == "historyDetail" ? roundID : nil) { [weak self] payload in
                 self?.emit("focus-native-history", detail: payload)
             }
+        case "recapRead", "recapLabel":
+            guard let requestID = body["requestID"] as? String, let roundID = body["roundID"] as? String,
+                  roundID.utf8.count <= 256 else { return }
+            if command == "recapRead", let historyReader {
+                manager.tick()
+                historyReader.recap(requestID: requestID, roundID: roundID) { [weak self] payload in
+                    self?.emit("focus-native-recap", detail: payload)
+                }
+            } else if command == "recapLabel", let segmentID = body["segmentID"] as? String, segmentID.utf8.count <= 64,
+                      let raw = body["value"] as? String, let value = FocusFeedback(rawValue: raw) {
+                do {
+                    guard let store = manager.recording?.store else { throw RecordingError("本机记录不可用") }
+                    let saved = try store.saveFeedback(roundID: roundID, segmentID: segmentID, value: value)
+                    emit("focus-native-recap", detail: ["requestID": requestID, "segmentID": segmentID, "value": saved.rawValue])
+                } catch {
+                    emit("focus-native-recap", detail: ["requestID": requestID, "error": error.localizedDescription])
+                }
+            } else {
+                emit("focus-native-recap", detail: ["requestID": requestID, "error": "本机记录不可用"])
+            }
         case "confirmDeadline":
             if let pendingWebPause { emit("focus-native-pause", detail: pendingWebPause.detail); return }
             let now = Date().timeIntervalSince1970

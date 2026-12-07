@@ -210,6 +210,16 @@ public final class RecordingCoordinator {
         try flushReminders()
     }
 
+    public func recordFeedback(reminderID: String, value: FocusFeedback, at time: Double) throws -> Bool {
+        guard strategy == .desktop, proposedReminderID == reminderID, let active,
+              let segmentID = active.engine.strongSegmentID,
+              let schedule = previousSchedule, schedule.running,
+              schedule.position(at: time)?.index == active.round.phaseIndex else { return false }
+        try flushReminders()
+        _ = try store.saveFeedback(roundID: active.round.id, segmentID: segmentID, value: value, fromReminder: true)
+        return true
+    }
+
     private func flushReminders() throws {
         // A visible reminder keeps its original round and timestamp if SQLite is busy.
         while let event = pendingReminders.first {

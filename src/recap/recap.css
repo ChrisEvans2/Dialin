@@ -1,0 +1,46 @@
+.recap-trigger, .recap-dialog button {
+  min-height: 32px; padding: 5px 9px; border: 1px solid transparent; border-radius: 8px;
+  color: var(--green-dark); background: none; font-size: 13px;
+}
+.recap-trigger:hover, .recap-dialog button:hover:not(:disabled) { background: var(--soft); color: var(--text); }
+.recap-trigger { display: block; margin-inline: auto; }
+.recap-dialog {
+  box-sizing: border-box; width: min(560px, calc(100% - 32px)); max-height: calc(100dvh - 44px);
+  margin: auto; padding: 0; border: 1px solid var(--line); border-radius: 18px;
+  background: var(--canvas); color: var(--text);
+}
+.recap-dialog::backdrop { background: #141a164a; }
+.recap-sheet { padding: clamp(16px, 4vw, 24px); }
+.recap-heading, .recap-clips header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.recap-heading h2 { margin: 0; font-size: 19px; font-weight: 620; }
+.recap-heading button { flex: none; }
+.recap-summary { padding: 18px 0 14px; border-bottom: 1px solid var(--line); }
+.recap-track { display: flex; height: 10px; overflow: hidden; border-radius: 6px; background: var(--line); }
+.recap-sheet [data-state="focused"] { --recap-fill: var(--green); }
+.recap-sheet [data-state="distracted"] { --recap-fill: var(--orange); }
+.recap-sheet [data-state="away"] { --recap-fill: #879cd0; }
+.recap-sheet [data-state="unknown"] { --recap-fill: var(--line); }
+.recap-track i { flex-basis: 0; background: var(--recap-fill); }
+.recap-legend { display: flex; gap: 6px 16px; flex-wrap: wrap; margin: 12px 0 0; font-size: 13px; }
+.recap-legend div { display: flex; align-items: baseline; gap: 4px; }
+.recap-legend dt::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px;
+  border-radius: 50%; background: var(--recap-fill); }
+.recap-legend dd { margin: 0; color: var(--muted); }
+.recap-totals { margin: 12px 0 0; font-size: 13px; }
+.recap-totals span { margin-left: 12px; color: var(--muted); }
+.recap-clips { padding-top: 12px; }
+.recap-clips h3 { margin: 0; font-size: 14px; font-weight: 620; }
+.recap-segments { list-style: none; padding: 0; margin: 0; }
+.recap-segments li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 4px 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.recap-segments li strong { display: block; color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+.recap-segments li span, .recap-empty, .recap-clips p { color: var(--muted); font-size: 13px; }
+.recap-actions { display: flex; gap: 3px; }
+.recap-actions button { border-color: var(--line); }
+.recap-slot { grid-area: recap; align-self: start; }
+[data-stage="break"] .workspace:has(.recap-slot) { grid-template-areas: "task" "dial" "controls" "recap"; }
+[data-stage="empty"] .workspace:has(.recap-slot) { grid-template-areas: "dial" "task" "controls" "recap"; }
+[data-stage="ready"] .workspace:has(.recap-slot) { grid-template-areas: "task dial" "task controls" "task recap"; }
+@media (max-width: 620px) {
+  [data-stage="ready"] .workspace:has(.recap-slot) { grid-template-areas: "task" "dial" "controls" "recap"; }
+}

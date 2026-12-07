@@ -38,6 +38,26 @@ final class RecordingHistoryReader {
         }
     }
 
+    func recap(requestID: String, roundID: String, reply: @escaping ([String: Any]) -> Void) {
+        queue.async {
+            var response: [String: Any] = ["requestID": requestID]
+            do {
+                let store = try RecordingStore(url: self.databaseURL, readOnly: true)
+                var recap = try store.focusRecap(roundID: roundID)
+                for index in recap.segments.indices {
+                    if let app = recap.segments[index].appName {
+                        recap.segments[index].appName = self.displayName(for: app)
+                    }
+                }
+                response["recap"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(recap))
+            } catch {
+                response["error"] = error.localizedDescription
+            }
+            let result = response
+            DispatchQueue.main.async { reply(result) }
+        }
+    }
+
     private func displayName(for id: String) -> String {
         if let cached = appNames[id] { return cached }
         var name = id

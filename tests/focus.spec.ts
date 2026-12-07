@@ -262,7 +262,7 @@ test('settings, queue, smaller windows and reduced motion', async ({ page }) => 
   await page.getByRole('button', { name: '添加任务', exact: true }).click();
   await page.getByLabel('添加下一个任务').fill('整理阅读笔记');
   await page.getByRole('button', { name: '添加任务', exact: true }).click();
-  await page.getByRole('button', { name: '下一项 整理阅读笔记', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '接下来 整理阅读笔记', exact: true }).press('Enter');
   await expect(page.getByRole('heading', { name: '整理阅读笔记' })).toBeFocused();
   for (const width of [1440, 1024, 820, 375]) {
     await page.setViewportSize({ width, height: 900 });
@@ -303,11 +303,16 @@ test('queue is four single-line rows, only overflowing queues show a bottom shad
   const titles = ['当前任务', '这是一项非常长的接下来要做的任务'.repeat(7), '22', '33', '44', '55'];
   for (let i = 0; i < titles.length; i++) {
     await input.fill(titles[i]); await input.press('Enter');
-
   }
+  const disclosure = page.getByRole('button', { name: /待办队列/ });
+  await expect(disclosure).toHaveText('+4');
+  await expect(disclosure).toHaveAccessibleName('展开待办队列，共 5 项');
   await expect(page.getByRole('region', { name: '接下来要做的任务' })).toBeHidden();
   await expect(page.locator('.next-task')).toHaveAttribute('title', titles[1]);
-  await page.getByRole('button', { name: '待办队列' }).click();
+  await disclosure.press('Enter');
+  await expect(disclosure).toHaveText('收起');
+  await expect(page.locator('.queue-count')).toHaveText('接下来 · 5');
+  await expect(page.locator('.next-task')).toBeHidden();
   await expect(page.locator('.queue')).toHaveClass(/has-more/);
   const list = await page.locator('.queue-list').boundingBox();
   const row = await page.locator('.queue-item').first().boundingBox();
@@ -322,8 +327,14 @@ test('queue is four single-line rows, only overflowing queues show a bottom shad
   await expect(page.locator('.queue')).not.toHaveClass(/has-more/);
   await page.locator('.queue-list').evaluate(el => { el.scrollTop = 0; });
   await expect(page.locator('.queue')).toHaveClass(/has-more/);
-  await page.getByRole('button', { name: '删除任务：55', exact: true }).click();
+  await page.getByRole('button', { name: '删除任务：55', exact: true }).press('Enter');
+  await expect(disclosure).toBeFocused();
   await expect(page.locator('.queue')).not.toHaveClass(/has-more/);
+  await expect(page.locator('.queue-count')).toHaveText('接下来 · 4');
+  await disclosure.press('Enter');
+  await expect(disclosure).toBeFocused();
+  await expect(disclosure).toHaveText('+3');
+  await expect(page.locator('.next-task')).toBeVisible();
 });
 
 test('60 minutes traverses three focus blocks and two breaks in exactly one hour', async ({ page }) => {

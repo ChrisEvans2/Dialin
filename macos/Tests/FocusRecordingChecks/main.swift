@@ -21,6 +21,7 @@ check("old bridge messages and late callbacks leave the current round intact", c
 check("handwritten subtask IDs, task-level profiles and desktop sources survive pause and breaks", checkDesktopAndSceneRecording)
 check("parallel RAG activities stay quiet and dwell starts at the second the video candidate is removed", checkRAGRecording)
 check("desktop attention windows, title decisions, budget and replay agree across pauses and phases", checkDesktopAttention)
+check("strong reminder feedback is bound to one segment and recap preserves raw duration and weighted credit", checkRecapFeedback)
 check("monotonic duration drives the threshold across wall-clock corrections", checkMonotonicDwell)
 check("a wall-clock rollback keeps every physical sample and the native deadline") {
     try checkLiveWallClockRollback(switchApp: false)

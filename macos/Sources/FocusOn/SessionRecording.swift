@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import AppKit
 import FocusCore
 import FocusRecording
 import FocusSignals
@@ -21,15 +22,19 @@ final class SessionRecording {
     private var titleProfile: SceneProfile?
     private let writerLock: Int32
     private let onStatus: (String, String) -> Void
+    private let clock: () -> Double
     private var lastStatus = ""
     private var shownPilotID: String?
+    private var acknowledgedID: String?
     private var timerActivity: NSObjectProtocol?
 
     init(url: URL, rules: RecordingRules,
          sampleDesktop: @escaping (Double) -> (String?, DesktopFeatures?) = { _ in (ForegroundApplication.bundleID(), nil) },
-         desktop: DesktopSignalCollector? = nil, onStatus: @escaping (String, String) -> Void) throws {
+         desktop: DesktopSignalCollector? = nil, clock: @escaping () -> Double = { Date().timeIntervalSince1970 },
+         onStatus: @escaping (String, String) -> Void) throws {
         self.store = try RecordingStore(url: url)
         self.desktop = desktop
+        self.clock = clock
         let fd = open(url.path + ".writer", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw RecordingError("无法锁定监测记录文件") }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
@@ -81,6 +86,7 @@ final class SessionRecording {
         if round != desktopRound {
             hidePilot()
             shownPilotID = nil
+            acknowledgedID = nil
             desktop?.stop()
             if round != nil { desktop?.start() }
             desktopRound = round
@@ -100,13 +106,15 @@ final class SessionRecording {
                 if !pilotPet.gentle { hidePilot() }
                 return nil
             }
-            if shownPilotID == id {
-                if strong != nil, !pilotPet.visible { pilotPet.show() }
-                return nil
-            }
+            guard acknowledgedID != id else { return nil }
+            let firstShow = shownPilotID != id
+            guard firstShow || (strong != nil && !pilotPet.visible) else { return nil }
             let gentle = strong == nil
-            pilotPet.show(duration: gentle ? 3 : 10, gentle: gentle)
+            if strong != nil && coordinator.strategy == .desktop {
+                pilotPet.show(identity: id) { [weak self] value in self?.feedback(id: id, value: value) }
+            } else { pilotPet.show(duration: gentle ? 3 : 10, gentle: gentle) }
             guard !pilotPet.panels.isEmpty else { return nil }
+            guard firstShow else { return nil }
             shownPilotID = id
             shown(id: id, source: coordinator.ruleVersion + (gentle ? "-budget" : ""), at: now)
             return strong
@@ -114,6 +122,19 @@ final class SessionRecording {
             hidePilot()
             publish("error", "本机记录暂不可用：\(error.localizedDescription)")
             return nil
+        }
+    }
+
+    private func feedback(id: String, value: FocusFeedback) {
+        guard id == shownPilotID, id != acknowledgedID else { return }
+        do {
+            if try coordinator.recordFeedback(reminderID: id, value: value, at: clock()) {
+                acknowledgedID = id
+                hidePilot()
+            }
+        } catch {
+            publish("error", "反馈保存失败，请重试")
+            NSSound.beep()
         }
     }
 

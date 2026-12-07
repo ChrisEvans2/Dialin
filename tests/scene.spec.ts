@@ -172,11 +172,12 @@ for (const entry of ['Enter', 'draft start'] as const) {
     expect(queue.map(t => t.id)).toEqual([request.taskID, queued.taskID]);
 
     await sendProfile(page, request);
+    await expect(page.getByRole('button', { name: /^场景/ })).toHaveText(lesson.name + '+2');
     await expectScenarios(page, ragProfile.scenarios.map(s => s.name));
     await expect.poll(() => schedule(page)).toMatchObject({ ...round, sceneProfile: ragProfile });
     expect((await schedule(page))?.subtaskId ?? null).toBeNull();
     await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: '下一项 整理收据', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: '接下来 整理收据', exact: true })).toBeDisabled();
     await expect(page.getByRole('region', { name: '接下来要做的任务' })).toBeHidden();
     await page.getByRole('button', { name: '待办队列' }).click();
     await expect(page.getByRole('button', { name: '整理收据', exact: true })).toBeVisible();

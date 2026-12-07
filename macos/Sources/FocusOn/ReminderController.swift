@@ -1,4 +1,5 @@
 import AppKit
+import FocusStorage
 
 final class PetPanel: NSPanel {
     override var canBecomeKey: Bool { false }
@@ -7,6 +8,9 @@ final class PetPanel: NSPanel {
 
 final class ReminderController {
     private(set) var panels: [PetPanel] = []
+    private(set) var feedbackPanels: [PetPanel] = []
+    private var feedback: ((FocusFeedback) -> Void)?
+    private var identity: String?
     private var animation: Timer?
     private var generation = 0
     private var shownAt = 0.0
@@ -22,8 +26,10 @@ final class ReminderController {
     var theme: PetTheme = .light {
         didSet {
             for panel in panels { (panel.contentView as? PetCompanionView)?.theme = theme }
+            for panel in feedbackPanels { panel.appearance = feedbackAppearance }
         }
     }
+    private var feedbackAppearance: NSAppearance? { NSAppearance(named: theme == .dark ? .darkAqua : .aqua) }
 
     init(isPhaseReminder: Bool = false) {
         self.isPhaseReminder = isPhaseReminder
@@ -31,8 +37,11 @@ final class ReminderController {
                                                                 object: nil, queue: .main) { [weak self] _ in
             guard let self, self.isShowing else { return }
             let message = self.message
+            let feedback = self.feedback
+            let identity = self.identity
             let remaining = max(0, self.dismissAt - ProcessInfo.processInfo.systemUptime)
-            self.hide(immediate: true); self.show(message: message, duration: remaining, gentle: self.gentle)
+            self.hide(immediate: true)
+            self.show(message: message, duration: remaining, gentle: self.gentle, identity: identity, feedback: feedback)
         }
         motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
@@ -45,13 +54,16 @@ final class ReminderController {
         dismissal?.cancel()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         if let motionObserver { NSWorkspace.shared.notificationCenter.removeObserver(motionObserver) }
-        panels.forEach { $0.orderOut(nil) }
+        (panels + feedbackPanels).forEach { $0.orderOut(nil) }
     }
-    func show(message: String? = nil, duration: Double = 10, gentle: Bool = false) {
-        guard !isShowing || self.message != message || self.gentle != gentle else { return }
+    func show(message: String? = nil, duration: Double = 10, gentle: Bool = false,
+              identity: String? = nil, feedback: ((FocusFeedback) -> Void)? = nil) {
+        guard !isShowing || self.message != message || self.gentle != gentle || self.identity != identity else { return }
         hide(immediate: true)
         self.message = message
         self.gentle = gentle
+        self.feedback = feedback
+        self.identity = identity
         generation += 1; isShowing = true; shownAt = ProcessInfo.processInfo.systemUptime
         // Keep the companion visible on external displays without moving or activating any app.
         panels = NSScreen.screens.map { screen in
@@ -84,6 +96,23 @@ final class ReminderController {
                 panel.animator().alphaValue = 1
             }
             return panel
+        }
+        if let feedback {
+            feedbackPanels = NSScreen.screens.map { screen in
+                let area = screen.visibleFrame
+                let size = ReminderFeedbackView.size
+                let frame = NSRect(x: area.midX - size.width / 2, y: max(area.minY + 10, screen.frame.midY - 234),
+                                   width: size.width, height: size.height)
+                let panel = PetPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
+                panel.level = .floating
+                panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+                panel.becomesKeyOnlyIfNeeded = true; panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false
+                panel.appearance = feedbackAppearance
+                panel.contentView = ReminderFeedbackView(submit: feedback)
+                panel.orderFrontRegardless()
+                return panel
+            }
         }
         updateMotion()
         if isPhaseReminder || gentle {
@@ -121,6 +150,10 @@ final class ReminderController {
     func hide(immediate: Bool = false) {
         guard isShowing || immediate else { return }
         isShowing = false; generation += 1
+        feedback = nil
+        identity = nil
+        feedbackPanels.forEach { $0.orderOut(nil) }
+        feedbackPanels.removeAll()
         dismissal?.cancel(); dismissal = nil
         let token = generation
         animation?.invalidate(); animation = nil

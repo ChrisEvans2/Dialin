@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Dispatch, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode } from 'react';
 import { ArrowElbowDownLeft, CaretDown, Check, Minus, Plus, X } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { Dial } from './Dial';
@@ -14,6 +14,7 @@ function TaskQueue({ tasks, locked, onSelect, onRemove }: {
 }) {
   const [open, setOpen] = useState(false);
   const list = useRef<HTMLDivElement>(null);
+  const disclosure = useRef<HTMLButtonElement>(null);
   const [moreBelow, setMoreBelow] = useState(false);
   function updateShadow() {
     const el = list.current;
@@ -33,12 +34,15 @@ function TaskQueue({ tasks, locked, onSelect, onRemove }: {
   }
   return <div className="task-queue">
     <div className="queue-summary">
-      <button className="next-task" type="button" disabled={locked} title={next.title} onClick={() => select(next.id)}>
-        <span>下一项</span><strong>{next.title}</strong>
-      </button>
-      <button className="queue-disclosure" type="button" aria-label="待办队列" aria-expanded={open}
-        aria-controls="queued-tasks" onClick={() => setOpen(!open)}>
-        {tasks.length > 1 && <span>还有 {tasks.length - 1} 项</span>}<CaretDown size={13} aria-hidden="true" />
+      {open ? <span className="queue-count">接下来 · {tasks.length}</span> :
+        <button className="next-task" type="button" disabled={locked} title={next.title} onClick={() => select(next.id)}>
+          <span>接下来</span><strong>{next.title}</strong>
+        </button>}
+      <button ref={disclosure} className="queue-disclosure" type="button"
+        aria-label={open ? '收起待办队列' : `展开待办队列，共 ${tasks.length} 项`}
+        aria-expanded={open} aria-controls="queued-tasks" onClick={() => setOpen(!open)}>
+        {open ? '收起' : tasks.length > 1 ? '+' + (tasks.length - 1) : '展开'}
+        <CaretDown size={9} weight="fill" aria-hidden="true" />
       </button>
     </div>
     <div className={`queue${moreBelow ? ' has-more' : ''}`} id="queued-tasks" hidden={!open}>
@@ -48,7 +52,10 @@ function TaskQueue({ tasks, locked, onSelect, onRemove }: {
             <span className="queue-dot" /><span className="queue-title">{task.title}</span>
           </button>
           <button className="icon-button" type="button" aria-label={`删除任务：${task.title}`}
-            onClick={() => onRemove(task.id)}><X size={15} /></button>
+            onClick={() => {
+              if (tasks.length > 1) disclosure.current?.focus({ preventScroll: true });
+              onRemove(task.id);
+            }}><X size={15} /></button>
         </div>)}
       </div>
     </div>
@@ -60,17 +67,20 @@ function TaskFields({ task, scene, scenePending, dispatch }: {
 }) {
   const [open, setOpen] = useState<'steps' | 'scene' | null>(null);
   const items = task.subtasks ?? [];
-  const scenes = scene.profile.scenarios.map(s => s.name).join('、');
+  const scenes = scene.profile.scenarios.map(s => s.name);
+  const sceneNames = scenes.join('、');
   return <>
     <div className="task-meta">
       <button type="button" className="meta-trigger" aria-expanded={open === 'steps'} aria-controls="task-steps"
         onClick={() => setOpen(open === 'steps' ? null : 'steps')}>
-        子任务{items.length > 0 && ` ${items.filter(s => s.done).length}/${items.length}`}
+        子任务{items.length > 0 && <span className="meta-count">{items.filter(s => s.done).length}/{items.length}</span>}
       </button>
       <span className="meta-dot" aria-hidden="true" />
       <button type="button" className="meta-trigger scene-trigger" aria-expanded={open === 'scene'} aria-controls="task-scene"
-        title={scenes || undefined} onClick={() => setOpen(open === 'scene' ? null : 'scene')}>
-        {scenes ? `场景 · ${scenes}` : '场景'}
+        aria-label={sceneNames ? '场景 · ' + sceneNames : '场景'} title={sceneNames || undefined}
+        onClick={() => setOpen(open === 'scene' ? null : 'scene')}>
+        <span className="scene-summary">{scenes[0] ?? '场景'}</span>
+        {scenes.length > 1 && <span className="meta-count">+{scenes.length - 1}</span>}
       </button>
     </div>
     <div id="task-steps" hidden={open !== 'steps'}>
@@ -91,14 +101,16 @@ type Props = {
   draft: string; onDraftChange: (draft: string) => void; onSubmit: () => void;
   onToggle: () => void; onReset: () => void; onComplete: (id: string) => void;
   scene: ReturnType<typeof useTaskScenes>; scenePending: boolean; dispatch: Dispatch<Action>;
+  recap?: ReactNode;
 };
 
 export function FocusWorkspace({
   tasks, minutes, view, locked, running, resting, taskOptionsOpen, draft, onDraftChange, onSubmit,
-  onToggle, onReset, onComplete, scene, scenePending, dispatch,
+  onToggle, onReset, onComplete, scene, scenePending, dispatch, recap,
 }: Props) {
   const current = tasks[0];
   const title = useRef<HTMLHeadingElement>(null);
+  const taskInput = useRef<HTMLInputElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const nextStep = current?.subtasks?.find(step => !step.done);
   const stage = resting ? 'break' : locked ? 'focus' : current ? 'ready' : 'empty';
@@ -130,11 +142,14 @@ export function FocusWorkspace({
           <div className="task-followup">
             {tasks.length > 1 && <TaskQueue key={current.id} tasks={tasks.slice(1)} locked={locked}
               onSelect={id => { title.current?.focus({ preventScroll: true }); dispatch({ type: 'select', id }); }}
-              onRemove={id => dispatch({ type: 'remove', id })} />}
+              onRemove={id => {
+                if (tasks.length === 2) taskInput.current?.focus({ preventScroll: true });
+                dispatch({ type: 'remove', id });
+              }} />}
             <div className="composer-section">
               <form className="task-form" onSubmit={submit}>
                 <label htmlFor="task-input" className="sr-only">{current ? '添加下一个任务' : '当前要专注的任务'}</label>
-                <input id="task-input" value={draft} onChange={e => onDraftChange(e.target.value)}
+                <input ref={taskInput} id="task-input" value={draft} onChange={e => onDraftChange(e.target.value)}
                   onKeyDown={e => { if (e.nativeEvent.isComposing && e.key === 'Enter') e.preventDefault(); }}
                   maxLength={160} autoComplete="off" placeholder={current ? '记下下一件事…' : '接下来要做什么…'} />
                 <button type="submit" className="submit-task" aria-label="添加任务" disabled={!draft.trim()}><ArrowElbowDownLeft size={17} /></button>
@@ -159,6 +174,7 @@ export function FocusWorkspace({
         {locked && !running && !resting && <button className="reset-button"
           onClick={() => { primary.current?.focus({ preventScroll: true }); onReset(); }}>重置计时</button>}
       </div>
+      {recap && <div className="recap-slot">{recap}</div>}
     </div>
     {resting && <div className="break-pet" aria-hidden="true" style={{ backgroundImage: `url("${petSprite}")` }} />}
   </main>;
