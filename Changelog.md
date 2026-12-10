@@ -1,5 +1,10 @@
 # 更新日志
 
+## 2026-12-10 · MIT 许可与 macOS 打包
+
+- Dialin 源代码采用 MIT 许可证，README 和 npm 元数据同步更新。
+- macOS 安装包附带项目许可和前端依赖声明。README 提供 Apple 芯片 DMG 下载入口。
+
 ## 2026-12-10 · Dialin 更名与 README 更新
 
 - 应用、菜单栏、权限提示与 macOS 打包产物统一使用 Dialin 名称，沿用原应用标识和本机数据路径。

@@ -10,7 +10,9 @@
 
 ## 快速开始
 
-当前版本可从源码构建。需要 macOS 13+、Swift Command Line Tools，以及 Node.js 20.19+（20.x）或 22.12+。
+Apple 芯片 Mac 可下载 DMG 安装包。[GitHub Releases](https://github.com/ChrisEvans2/focus-on/releases)
+
+从源码构建需要 macOS 13+、Swift Command Line Tools，以及 Node.js 20.19+（20.x）或 22.12+。
 
 ```sh
 npm ci
@@ -23,8 +25,6 @@ npm run mac:open
 - `npm run mac:dev` 编译并启动独立的 `build/dev/Dialin Dev.app`，日志输出到终端。
 - `npm run mac:dmg` 生成本地签名的 `build/Dialin-<版本>-<架构>.dmg` 测试包。
 - `npm run dev` 在浏览器中体验任务、子任务、本地场景、计时和任务历史。
-
-此前发布的 Apple 芯片安装包为 `0.1.4`。[GitHub Releases](https://github.com/ChrisEvans2/focus-on/releases)
 
 ## 当前进度
 
@@ -88,3 +88,7 @@ npm run test:mac          # 对已构建的 macOS App 运行原生冒烟
 ```
 
 [macOS 实现与打包](docs/macos-mvp.md) · [实时视线调试](docs/gaze-debug.md) · [实验性眼动测试](docs/eye-test.md)
+
+## 许可证
+
+Dialin 源代码采用 MIT 许可证。[许可证正文](LICENSE)
