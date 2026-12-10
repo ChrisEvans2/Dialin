@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 swift build --package-path macos -c debug --product FocusGazeDebug
 BIN_DIR="$(swift build --package-path macos -c debug --show-bin-path)"
-APP="build/Focus On Gaze Debug.app"
+APP="build/Dialin Gaze Debug.app"
 mkdir -p "$APP/Contents/MacOS"
 cp "$BIN_DIR/FocusGazeDebug" "$APP/Contents/MacOS/FocusGazeDebug.new"
 mv -f "$APP/Contents/MacOS/FocusGazeDebug.new" "$APP/Contents/MacOS/FocusGazeDebug"
@@ -12,7 +12,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>com.focuson.gazedebug</string>
-<key>CFBundleName</key><string>Focus On Gaze Debug</string>
+<key>CFBundleName</key><string>Dialin Gaze Debug</string>
 <key>CFBundleExecutable</key><string>FocusGazeDebug</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>

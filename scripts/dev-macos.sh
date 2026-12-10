@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 npm run build
 swift build --package-path macos -c debug --product FocusOn
 BIN_DIR="$(swift build --package-path macos -c debug --show-bin-path)"
-APP="$PWD/build/dev/Focus On Dev.app"
+APP="$PWD/build/dev/Dialin Dev.app"
 
 # macOS needs an app identity and camera usage description even for a local debug run.
 # Keep the development identity separate from the release app and its WebKit data.
@@ -14,8 +14,8 @@ cp "$BIN_DIR/FocusOn" "$APP/Contents/MacOS/FocusOn.new"
 mv -f "$APP/Contents/MacOS/FocusOn.new" "$APP/Contents/MacOS/FocusOn"
 cp macos/Info.plist "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.focuson.dev' "$APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c 'Set :CFBundleName Focus On Dev' "$APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Focus On Dev' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleName Dialin Dev' "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Dialin Dev' "$APP/Contents/Info.plist"
 # Development runs do not need the generated release icon.
 /usr/libexec/PlistBuddy -c 'Delete :CFBundleIconFile' "$APP/Contents/Info.plist"
 cp macos/ThirdPartyNotices.txt "$APP/Contents/Resources/ThirdPartyNotices.txt"

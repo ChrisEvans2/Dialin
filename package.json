@@ -1,8 +1,8 @@
 {
-  "name": "focus-on",
+  "name": "dialin",
   "version": "1.0.0",
   "private": true,
-  "description": "Focus On — a calm, task-first focus timer for desktop",
+  "description": "Dialin, a task-first focus timer for macOS",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
@@ -11,7 +11,7 @@
     "mac:build": "bash scripts/build-macos.sh",
     "mac:dev": "bash scripts/dev-macos.sh",
     "mac:dmg": "bash scripts/build-dmg.sh",
-    "mac:open": "open \"build/Focus On.app\"",
+    "mac:open": "open build/Dialin.app",
     "test:native": "swift run --package-path macos FocusCoreChecks",
     "test:recording": "swift build --package-path macos --product FocusReplay && swift run --package-path macos FocusRecordingChecks --check-cli",
     "replay": "swift run --package-path macos FocusReplay",

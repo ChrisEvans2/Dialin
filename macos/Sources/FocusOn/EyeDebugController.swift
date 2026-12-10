@@ -74,7 +74,7 @@ final class EyeDebugController: NSObject, NSWindowDelegate {
     private func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 790, height: 750), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .aqua)
-        window.title = "Focus On · 眼动测试"; window.delegate = self; window.isReleasedWhenClosed = false; window.center()
+        window.title = "Dialin · 眼动测试"; window.delegate = self; window.isReleasedWhenClosed = false; window.center()
         let root = EyeDebugBackground(); window.contentView = root
         let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(stack)
@@ -130,11 +130,11 @@ final class EyeDebugController: NSObject, NSWindowDelegate {
                     DispatchQueue.main.async {
                         guard let self, self.running, self.generation == token else { return }
                         if granted { self.beginCapture(token: token) }
-                        else { self.stop(); self.status.stringValue = "摄像头权限未获允许，请在系统设置中允许 Focus On 使用摄像头。" }
+                        else { self.stop(); self.status.stringValue = "摄像头权限未获允许，请在系统设置中允许 Dialin 使用摄像头。" }
                     }
                 }
             default:
-                self.stop(); self.status.stringValue = "摄像头权限未获允许，请在系统设置中允许 Focus On 使用摄像头。"
+                self.stop(); self.status.stringValue = "摄像头权限未获允许，请在系统设置中允许 Dialin 使用摄像头。"
             }
         }
     }

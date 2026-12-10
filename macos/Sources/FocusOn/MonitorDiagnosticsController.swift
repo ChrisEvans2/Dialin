@@ -15,7 +15,7 @@ final class MonitorDiagnosticsController {
         if window == nil {
             let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 710),
                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            panel.title = "Focus On · 监测诊断"
+            panel.title = "Dialin · 监测诊断"
             panel.minSize = NSSize(width: 550, height: 400)
             panel.isReleasedWhenClosed = false
             let root = NSView(); panel.contentView = root

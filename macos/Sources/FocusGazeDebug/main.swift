@@ -7,7 +7,7 @@ import FocusVision
 final class DebugApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
     let preview = PreviewView()
-    let details = NSTextField(wrappingLabelWithString: "摄像头未开启。先暂停 Focus On，再点击开始。")
+    let details = NSTextField(wrappingLabelWithString: "摄像头未开启。先暂停 Dialin，再点击开始。")
     let status = NSTextField(labelWithString: "仅调试 · 不触发宠物提醒 · 不保存或上传画面")
     var toggleButton: NSButton!
     var camera: CameraMonitor?
@@ -31,7 +31,7 @@ final class DebugApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.mainMenu = menu
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1140, height: 720),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Focus On · 实时视线调试"; window.delegate = self
+        window.title = "Dialin · 实时视线调试"; window.delegate = self
         window.minSize = NSSize(width: 1000, height: 700); window.isReleasedWhenClosed = false
         let root = NSView(); window.contentView = root
         toggleButton = NSButton(title: "开始摄像头", target: self, action: #selector(toggle))
@@ -95,10 +95,10 @@ final class DebugApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 DispatchQueue.main.async {
                     guard let self, self.running, self.generation == token else { return }
                     if granted { self.startCapture(token: token) }
-                    else { self.stop(); self.status.stringValue = "未获摄像头权限，请在系统设置中允许 Focus On Gaze Debug。" }
+                    else { self.stop(); self.status.stringValue = "未获摄像头权限，请在系统设置中允许 Dialin Gaze Debug。" }
                 }
             }
-        default: stop(); status.stringValue = "未获摄像头权限，请在系统设置中允许 Focus On Gaze Debug。"
+        default: stop(); status.stringValue = "未获摄像头权限，请在系统设置中允许 Dialin Gaze Debug。"
         }
     }
     private func startCapture(token: Int) {

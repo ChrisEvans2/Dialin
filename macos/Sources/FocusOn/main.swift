@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     private var pendingWebPause: NativePause?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        fputs("Focus On: launching\n", stderr)
+        fputs("Dialin: launching\n", stderr)
         NSApp.setActivationPolicy(.regular)
         if let index = CommandLine.arguments.firstIndex(of: "--smoke-test"), CommandLine.arguments.count > index + 1 {
             smokeDirectory = CommandLine.arguments[index + 1]
@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         configureRecording()
         scenes = SceneBridge(manager: manager, smoke: smokeDirectory != nil) { [weak self] name, detail in self?.emit(name, detail: detail) }
         scenes.cameraConsent.onActivity = { [weak self] host in
-            self?.window?.title = host.map { "正在发送摄像头画面 · " + $0 } ?? "Focus On · 专注时刻"
+            self?.window?.title = host.map { "正在发送摄像头画面 · " + $0 } ?? "Dialin · 专注时刻"
             self?.menuBar?.uploadHost = host
             self?.emit("focus-native-camera-transfer", detail: ["host": host ?? ""])
         }
@@ -97,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         webView.navigationDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1024, height: 740),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Focus On · 专注时刻"; window.minSize = NSSize(width: 760, height: 700)
+        window.title = "Dialin · 专注时刻"; window.minSize = NSSize(width: 760, height: 700)
         window.contentView = webView; window.delegate = self; window.isReleasedWhenClosed = false
         window.setFrameAutosaveName("FocusOnMainWindow"); window.center(); window.makeKeyAndOrderFront(nil)
         manager.onStatus = { [weak self] code, message in
@@ -113,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                 self?.pause()
             })
         }
-        fputs("Focus On: loading bundled UI\n", stderr)
+        fputs("Dialin: loading bundled UI\n", stderr)
         webView.load(URLRequest(url: URL(string: "focuson://app/index.html")!))
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -121,17 +121,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let bar = NSMenu()
         let appItem = NSMenuItem(); bar.addItem(appItem)
         let appMenu = NSMenu(); appItem.submenu = appMenu
-        appMenu.addItem(withTitle: "关于 Focus On", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "关于 Dialin", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 Focus On", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(withTitle: "退出 Focus On", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "隐藏 Dialin", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "退出 Dialin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenuItem(); bar.addItem(edit); edit.submenu = NSMenu(title: "编辑")
         for (title, selector, key) in [("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
             edit.submenu?.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key)
         }
         let session = NSMenuItem(); bar.addItem(session); session.submenu = NSMenu(title: "专注")
         session.submenu?.addItem(withTitle: "暂停专注", action: #selector(pause), keyEquivalent: "p").target = self
-        session.submenu?.addItem(withTitle: "显示 Focus On", action: #selector(showWindow), keyEquivalent: "0").target = self
+        session.submenu?.addItem(withTitle: "显示 Dialin", action: #selector(showWindow), keyEquivalent: "0").target = self
         session.submenu?.addItem(withTitle: "眼动测试…", action: #selector(showEyeDebug), keyEquivalent: "").target = self
         session.submenu?.addItem(withTitle: "监测诊断…", action: #selector(showMonitorDiagnostics), keyEquivalent: "").target = self
         NSApp.mainMenu = bar
@@ -340,7 +340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         webView.reload()
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        fputs("Focus On: bundled UI loaded\n", stderr)
+        fputs("Dialin: bundled UI loaded\n", stderr)
         if let smokeDirectory {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.runSmokeTest(directory: smokeDirectory) }
         }

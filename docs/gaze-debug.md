@@ -6,12 +6,12 @@
 npm run gaze:debug
 ```
 
-也可使用 **终端 → 运行任务 → Focus On: 实时视线调试**。
+也可使用 **终端 → 运行任务 → Dialin · 实时视线调试**。
 
-只需要现有的 macOS Swift Command Line Tools 和 Node/npm，不需要 Python、下载模型或完整 Xcode。命令会编译并打开独立的 `build/Focus On Gaze Debug.app`，窗口不嵌在 VS Code 编辑区内。
+使用 macOS Swift Command Line Tools 和 Node/npm 即可编译并打开独立的 `build/Dialin Gaze Debug.app`。
 
-1. 先暂停正式 Focus On 和 App 内的眼动测试，避免同时采集、重复提醒或摄像头争用。
-2. 点击 **开始摄像头**；首次允许 `Focus On Gaze Debug` 的摄像头权限。
+1. 先暂停 Dialin 和 App 内的眼动测试，避免同时采集、重复提醒或摄像头争用。
+2. 点击 **开始摄像头**，首次使用时允许 `Dialin Gaze Debug` 的摄像头权限。
 3. 默认直接显示画面与原始点位，不需要先建立视线基准。正常看屏幕约 6 秒后，右侧才开始显示相对视线判断。
 4. 勾选 **放大眼部**，分别尝试看屏幕、看键盘和看手机：观察红十字是否跟着瞳孔移动，以及轮廓是否贴着眼睑。
 5. **显示标记** 可切换叠加层，方便比较原画面；**重新建立基准** 只重置该调试工具。

@@ -148,8 +148,8 @@ function App() {
       }}>
       <header className="app-header">
         {historyOpen ? <button className="brand brand-button" onClick={closeHistory} aria-label="返回主页面">
-          <span className="brand-symbol" aria-hidden="true" />focus on
-        </button> : <div className="brand"><span className="brand-symbol" aria-hidden="true" />focus on</div>}
+          <span className="brand-symbol" aria-hidden="true" />Dialin
+        </button> : <div className="brand"><span className="brand-symbol" aria-hidden="true" />Dialin</div>}
         <div className="header-actions">
           {locked && !historyOpen && <button className="icon-button task-options-button" aria-label="任务选项" title="任务选项"
             aria-expanded={taskOptionsOpen} aria-controls="task-options"

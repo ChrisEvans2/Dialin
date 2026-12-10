@@ -39,7 +39,7 @@ final class SessionRecording {
         guard fd >= 0 else { throw RecordingError("无法锁定监测记录文件") }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             Darwin.close(fd)
-            throw RecordingError("另一个 Focus On 实例正在记录")
+            throw RecordingError("另一个 Dialin 实例正在记录")
         }
         writerLock = fd
         self.onStatus = onStatus

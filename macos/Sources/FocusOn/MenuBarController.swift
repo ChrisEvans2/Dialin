@@ -42,7 +42,7 @@ final class MenuBarController: NSObject {
         super.init()
         // Keep a stable identity so macOS remembers where the user places this item.
         item.autosaveName = "FocusOnTimer"
-        item.button?.image = NSImage(systemSymbolName: "timer", accessibilityDescription: "Focus On")
+        item.button?.image = NSImage(systemSymbolName: "timer", accessibilityDescription: "Dialin")
         item.button?.image?.isTemplate = true
         item.button?.imagePosition = .imageOnly
         item.button?.target = target
@@ -106,7 +106,7 @@ final class MenuBarController: NSObject {
     func refresh(at now: Double = Date().timeIntervalSince1970) {
         let state = Self.displaySnapshot(schedule: schedule, taskTitle: taskTitle, at: now)
         let text = Self.summary(state, configured: schedule != nil)
-        item.button?.setAccessibilityLabel("Focus On，\(text)" + (uploadHost.map { "，正在发送摄像头画面至 " + $0 } ?? ""))
+        item.button?.setAccessibilityLabel("Dialin，\(text)" + (uploadHost.map { "，正在发送摄像头画面至 " + $0 } ?? ""))
         item.button?.setAccessibilityHelp("悬停控制计时；点击显示专注窗口")
         hoverWindow.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         panel.render(state, dark: dark, busy: busy, hasTask: currentTaskID != nil)
@@ -210,7 +210,7 @@ final class MenuBarController: NSObject {
     }
 
     private static func summary(_ state: MenuBarSnapshot, configured: Bool) -> String {
-        guard configured else { return "Focus On · 尚未开始\n\(state.title)" }
+        guard configured else { return "Dialin · 尚未开始\n\(state.title)" }
         let status = state.hasSession ? state.status : "尚未开始"
         return "\(status) · 剩余 \(state.time)\n\(state.title)"
     }
